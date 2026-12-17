@@ -1,6 +1,6 @@
 # note — 个人 AI 知识库
 
-> **当前状态（2026-12-18）：M0–M4 已实现。** 纯 Rust 原生桌面应用 `note-desktop`（eframe/egui 0.38.1）、后台运行时 `note-runtime` 与 HTTP MCP 传输均已落地。本地 Windows 自动化测试 **237 项**通过（原 M0–M2 的 56 项 + HTTP 11 项 + note-runtime 71 项 + note-desktop 99 项），包括无窗口驱动真实 egui UI 的 headless 测试。M5（仅性能与检索调优）**未开始**。三平台 CI 与真实界面/托盘/自启/系统通知验证边界见 [实施与验证状态](docs/IMPLEMENTATION_STATUS.md) §3、§5–§7。
+> **当前状态（2026-12-18）：M0–M4 已实现。** 纯 Rust 原生桌面应用 `note-desktop`（eframe/egui 0.38.1）、后台运行时 `note-runtime` 与 HTTP MCP 传输均已落地。本地 Windows 自动化测试 **237 项**通过（原 M0–M2 的 56 项 + HTTP 11 项 + note-runtime 71 项 + note-desktop 99 项），包括无窗口驱动真实 egui UI 的 headless 测试。M5（仅性能与检索调优）**未开始**。最终代码提交的 GitHub Actions 三平台 CI 全部通过（Windows 237 / Ubuntu 236 / macOS 236 passed）。真实界面/托盘/自启/系统通知的验证边界见 [实施与验证状态](docs/IMPLEMENTATION_STATUS.md) §3、§5–§7。
 
 `note` 是一个面向个人使用的本地知识库项目：把可复用的知识保存在普通 Markdown 文件中，让 AI 通过 MCP 在需要时检索、读取和写入；同时提供纯 Rust 原生桌面应用，用于人阅读、编辑、浏览反向链接与完整图谱，并管理知识的时效、信任和后台提醒。
 
@@ -135,7 +135,7 @@ note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 ## 开发状态与验证
 
 - **本地验证（2026-12-18，Windows；`rustc`/`cargo 1.100.1`）**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 通过；**237 项测试通过**（核心 38、CLI 12（CLI/MCP 5 + 崩溃/故障注入 7）、MCP 17（协议 6 + HTTP 传输 11）、`note-runtime` 71、`note-desktop` 99（单元 78 + 桌面逻辑/集成 6 + 无窗口 egui 渲染 1 + 审查修复回归 14））；诊断详见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) §3。
-- **三平台 CI**：M0–M2 历史运行 `50104476882` 三平台通过；M3/M4 最终代码提交的三平台 GitHub Actions 结果与真实计数记录在状态文档 §6.1（本文件随最终验证同步）。
+- **三平台 CI**：M0–M2 历史运行 `50104476882`/`50109498661` 三平台通过；M3/M4 最终代码提交 [`f15511a` 的 run 50175931589](https://github.com/sorbte/note/actions/runs/50175931589) **三平台全部 success**（Windows 237 passed / Ubuntu 236 / macOS 236；差异为 Windows 专属与 Unix 专属测试的净差 +1）。首次 M3/M4 运行 `50174176943` 在 Ubuntu Clippy 暴露 `cfg(unix)` watcher lint，修复后重跑通过；详见状态文档 §6.1。
 - **真实 AI 客户端验证**：DeepSeek Harness（`@deepseek-ai/dsh-mcp-client` stdio，真实 `deepseek-flash` 会话）实测通过检索/读取、**未点名工具时自主先调用 `note_search`**，以及 create→verify→trust→默认搜索→read 完整链路；证据与会话 ID 见状态文档 §6.2；HTTP 入口尚未用真实 AI 客户端实测。
 - **尚未完成/验证**：M5 性能与检索调优；真人交互式 GUI/原生托盘/自启/系统通知/真实浏览器打开未做人工验收（无窗口 egui 测试、逻辑/集成测试与编译已通过）；PDF 导出、附件/图片渲染、原位逐字符富文本 WYSIWYG 未实现（属后续增强或已知边界）；模拟掉电不等同物理断电测试；真实模型未单独调用 move/delete/lease。
 

@@ -77,5 +77,5 @@
 ## 3. 验证现状与声明边界
 
 - 决策与 CI 已落地；M0–M4 实现后的本地验证（2026-12-18，Windows，`cargo fmt`、`clippy -D warnings`、`cargo test --workspace --all-targets`，**237 项通过**，含原 7 项 `NOTE_TEST_FAULT` 模拟掉电/故障注入、11 项 HTTP 传输、71 项 runtime、99 项 desktop）见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §3。
-- GitHub Actions 三平台 CI **已真实运行**：M0–M2 的历史成功运行 `50104476882`（提交 `f38efaa`；Windows 55 / Ubuntu 53 / macOS 53 passed）与 `50109498661`（`4e5ad6b`；56/54/54 passed）均三平台 success（fmt、clippy、test）。M3/M4 最终提交的三平台结果与计数见状态文档 §6.1；桌面真实交互/托盘/系统通知/登录自启未做人工验收，不由编译/无头测试外推。
+- GitHub Actions 三平台 CI **已真实运行**：M0–M2 的历史成功运行 `50104476882`（提交 `f38efaa`；Windows 55 / Ubuntu 53 / macOS 53 passed）与 `50109498661`（`4e5ad6b`；56/54/54 passed）均三平台 success（fmt、clippy、test）。M3/M4 最终代码提交 `f15511a` 的 run `50175931589` 三平台全部 success（Windows 237 / Ubuntu 236 / macOS 236 passed；fmt、clippy、全部测试）；首次运行 `50174176943` 因 Ubuntu Clippy 的 `cfg(unix)` lint 失败后修复重跑，详见状态文档 §6.1。桌面真实交互/托盘/系统通知/登录自启未做人工验收，不由编译/无头测试外推。
 - MCP 四个协议版本已由协议测试与真实 stdio 子进程测试覆盖；`Cargo.lock` 不含 `rmcp`。**DeepSeek Harness 真实模型会话**已通过 `@deepseek-ai/dsh-mcp-client` 连接 note stdio MCP 并验证：检索/读取、未点名工具时自主先 `note_search`、真实模型完成 create→verify→trust→search→read（会话证据见状态文档 §6.2）。真实模型未单独调用 `note_move`/`note_delete`/`note_lease`（由 stdio 自动化覆盖），HTTP 未用真实 AI 客户端实测。M3/M4 已实现；M5 仅做性能与检索调优，未开始；边界/故障恢复测试（含模拟掉电）已在当前阶段完成，不推迟到 M5。
