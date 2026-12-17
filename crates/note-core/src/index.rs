@@ -16,6 +16,7 @@ use ulid::Ulid;
 
 use crate::config::VaultConfig;
 use crate::error::{CoreError, Result, io_context};
+use crate::fault;
 use crate::links::{LinkGraph, SourceDoc, build_link_graph};
 use crate::markdown::ParsedDocument;
 use crate::model::{NoteStatus, TrustState, assess_trust};
@@ -536,7 +537,10 @@ pub fn reconcile_locked(
 ) -> Result<ReconcileOutcome> {
     if let Some(current) = open_current_cache(cache_dir) {
         match reconcile_current(vault_root, cache_dir, config, current, strict_hash) {
-            Ok(outcome) => return Ok(outcome),
+            Ok(outcome) => {
+                cleanup_old_generations(cache_dir, &outcome.generation);
+                return Ok(outcome);
+            }
             Err(_) => {
                 // A corrupt/unreadable generation is discarded by rebuilding
                 // into a new generation; the old pointer stays intact until
@@ -544,12 +548,15 @@ pub fn reconcile_locked(
             }
         }
     }
-    rebuild_generation_locked(vault_root, cache_dir, config, strict_hash).map_err(|err| {
-        let _ = err;
-        CoreError::index_unavailable(
-            "search cache could not be opened or rebuilt; source notes are unchanged",
-        )
-    })
+    let outcome =
+        rebuild_generation_locked(vault_root, cache_dir, config, strict_hash).map_err(|err| {
+            let _ = err;
+            CoreError::index_unavailable(
+                "search cache could not be opened or rebuilt; source notes are unchanged",
+            )
+        })?;
+    cleanup_old_generations(cache_dir, &outcome.generation);
+    Ok(outcome)
 }
 
 fn reconcile_current(
@@ -669,6 +676,7 @@ fn reconcile_current(
         let fields = &opened.fields;
         apply_index_changes(writer, fields, &upserts, &deletes)?;
         graph_cache.graph = build_link_graph(&graph_values(&graph_cache.sources));
+        fault::abort_at("index:after_commit_before_manifest", &generation_dir);
     }
     // Commit order: Tantivy commit first (inside apply_index_changes), then
     // graph.json and manifest.json via atomic replace.
@@ -678,6 +686,7 @@ fn reconcile_current(
         atomic_replace(&generation_dir.join("graph.json"), &graph_bytes)
             .map_err(|err| io_context("failed to write graph cache", err))?;
     }
+    fault::abort_at("index:before_manifest_write", &generation_dir);
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|err| CoreError::internal(format!("failed to encode manifest: {err}")))?;
     atomic_replace(&generation_dir.join("manifest.json"), &manifest_bytes)
@@ -795,8 +804,10 @@ fn rebuild_generation_locked(
             .map_err(|err| CoreError::internal(format!("failed to encode manifest: {err}")))?;
         atomic_replace(&generation_dir.join("manifest.json"), &manifest_bytes)
             .map_err(|err| io_context("failed to write manifest", err))?;
+        fault::abort_at("index:before_current_switch", cache_dir);
         atomic_replace(&cache_dir.join("CURRENT"), generation.as_bytes())
             .map_err(|err| io_context("failed to switch cache generation", err))?;
+        fault::abort_at("index:after_current_switch", cache_dir);
         Ok(())
     })();
     if let Err(err) = build_result {

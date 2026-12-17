@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -193,6 +194,7 @@ pub struct NoteService {
     pub cache_dir: PathBuf,
     pub config: VaultConfig,
     clock: Arc<dyn Clock>,
+    orphans_cleaned: Arc<AtomicBool>,
 }
 
 impl NoteService {
@@ -265,6 +267,7 @@ impl NoteService {
             cache_dir,
             config,
             clock,
+            orphans_cleaned: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -281,7 +284,17 @@ impl NoteService {
     }
 
     pub fn lock(&self) -> Result<VaultLock> {
-        VaultLock::acquire(&self.vault_root, self.config.lock_timeout_ms)
+        let guard = VaultLock::acquire(&self.vault_root, self.config.lock_timeout_ms)?;
+        // Cleanup runs once per service instance, under the vault lock, before
+        // any business reconciliation or write. A process killed mid-write may
+        // leave only `.note-tmp-*` files; the last committed target is intact.
+        if !self.orphans_cleaned.swap(true, Ordering::AcqRel) {
+            crate::platform::cleanup_orphan_temps(&self.vault_root);
+            if self.cache_dir.exists() {
+                crate::platform::cleanup_orphan_temps(&self.cache_dir);
+            }
+        }
+        Ok(guard)
     }
 
     pub fn set_stdio_config(
@@ -1506,6 +1519,7 @@ impl NoteService {
                     }
                     remove_file_durable(&loaded.full_path)
                         .map_err(|err| io_context("failed to delete note", err))?;
+                    crate::fault::abort_at("delete:after_unlink", &loaded.full_path);
                     let record = delete_log.entries.get_mut(key).unwrap();
                     record.pending = false;
                     record.revision_before = Some(loaded.revision.clone());
@@ -1546,11 +1560,13 @@ impl NoteService {
             },
         );
         self.save_delete_log_locked(&delete_log)?;
+        crate::fault::abort_at("delete:after_pending", &loaded.full_path);
         if let Err(err) = remove_file_durable(&loaded.full_path) {
             delete_log.entries.remove(key);
             let _ = self.save_delete_log_locked(&delete_log);
             return Err(io_context("failed to delete note", err));
         }
+        crate::fault::abort_at("delete:after_unlink", &loaded.full_path);
         let record = delete_log.entries.get_mut(key).unwrap();
         record.pending = false;
         record.revision_before = Some(loaded.revision.clone());

@@ -4,6 +4,7 @@ pub mod clock;
 pub mod config;
 pub mod doctor;
 pub mod error;
+mod fault;
 pub mod index;
 pub mod lease;
 pub mod links;
