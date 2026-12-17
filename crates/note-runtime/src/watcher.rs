@@ -98,20 +98,20 @@ impl IgnoreRules {
     }
 }
 
+#[cfg(windows)]
 fn is_under(path: &Path, base: &Path) -> bool {
     if path.starts_with(base) {
         return true;
     }
-    #[cfg(windows)]
-    {
-        let base = normalize_windows(&base.to_string_lossy());
-        let path = normalize_windows(&path.to_string_lossy());
-        path == base || path.starts_with(&format!("{base}\\"))
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    let base_normalized = normalize_windows(&base.to_string_lossy());
+    let base = base_normalized.trim_end_matches('\\');
+    let path = normalize_windows(&path.to_string_lossy());
+    path == base || path.starts_with(&format!("{base}\\"))
+}
+
+#[cfg(not(windows))]
+fn is_under(path: &Path, base: &Path) -> bool {
+    path.starts_with(base)
 }
 
 #[cfg(windows)]
