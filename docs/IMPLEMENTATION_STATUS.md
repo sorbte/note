@@ -1,22 +1,25 @@
-# 实施与验证状态（M0–M2）
+# 实施与验证状态（M0–M4）
 
-> 更新日期：2026-12-18。对应口径：[ARCHITECTURE.md](ARCHITECTURE.md)、[M0_DECISIONS.md](M0_DECISIONS.md)、[ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md)。
+> 更新日期：2026-12-18。对应口径：[ARCHITECTURE.md](ARCHITECTURE.md)、[M0_DECISIONS.md](M0_DECISIONS.md)、[ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md)、[M3_M4_INTERFACES.md](M3_M4_INTERFACES.md)。
 >
-> **范围声明**：当前已完成 M0（口径冻结、CI、验收用例映射）与 M1–M2（`note-core`、`note` CLI、stdio MCP）的实现；本地 Windows 自动化测试 56 项通过（含 7 项模拟掉电/故障注入），GitHub Actions 三平台 CI 真实全部成功（§6.1），DeepSeek Harness 真实模型会话已验证检索、自主先检索与 create→verify→trust→search→read 写流程（§6.2）。M3（纯 Rust 桌面应用）、M4（HTTP MCP、托盘/后台驻留、开机自启、定时通知与后台巡检）和 M5（仅性能与检索调优）**尚未实施**；HTTP 入口目前不存在。已验证范围不代表全部可能状态：物理断电硬件测试、真实模型对 move/delete/lease 的调用及 GUI/HTTP 均未验证；边界/故障恢复模拟属于当前 M1/M2 验收，不在 M5 范围。
+> **范围声明**：已完成 M0（口径冻结、CI、验收用例映射）、M1–M2（`note-core`、`note` CLI、stdio MCP）、M3（纯 Rust 原生桌面应用 `note-desktop`）与 M4（桌面托管的 HTTP MCP、`note-runtime` 后台设置/监听/巡检/通知/自启适配、托盘集成、HTML 导出）。本地 Windows 自动化测试 **237 项**通过；M5（仅性能与检索调优）**尚未开始**。已验证范围是自动化/逻辑测试、无窗口 egui 渲染测试与本地编译，以及真实 DeepSeek Harness stdio 会话；**真实桌面窗口交互、原生托盘/菜单、真实系统通知、真实开机自启注册与登录、真实系统浏览器打开未做人工验收**；HTTP 未用真实 AI 客户端实测；物理断电硬件测试未做。详见 §5、§7、§8。
 
 ## 1. 已实现内容
 
 | 范围 | 实现位置 | 说明 |
 |---|---|---|
 | 领域模型、配置、时钟 | `crates/note-core/src/{model,config,clock,error}.rs` | 笔记元数据、三态字段补丁、IANA 时区下的 `today`、可注入 `Clock`、稳定错误码。 |
-| Markdown 与存储 | `crates/note-core/src/{markdown,store,path_safety,platform,lock,fault}.rs` | frontmatter 拆分/校验/未知字段保留、正文 BLAKE3 摘要与整文件 revision、CRLF 保留、路径与符号链接/reparse point（含 Windows 目录联接）约束、跨进程锁（超时 `BUSY`）、原子替换与直接删除；Windows 原子替换用 `MoveFileExW(REPLACE_EXISTING \| WRITE_THROUGH)`；Unix `rename` 后 best-effort fsync 父目录；新进程首次持锁操作清理孤儿 `.note-tmp-*.tmp`（不跟随链接、跳过隐藏目录但含 `.note`）。 |
-| 应用服务 | `crates/note-core/src/service.rs` | `create/read/update/append/verify/trust/move/delete`、人工入口 `adopt`（保留原文、拒绝无效 UTF-8）、创建与两阶段删除幂等（pending 恢复重验租约与调用方 revision）、`superseded_by` 自指/缺失/任一环检测、人工写使租约失效；幂等日志在 `<vault>/.note/idempotency/`。 |
-| 链接与图谱 | `crates/note-core/src/{links,links_store}.rs` | 标准相对链接、wikilink、块引用、嵌入、标题/块 ID、反向链接、图谱、歧义/缺失/嵌入环诊断；`note_move` 尽力改写入站链接并逐篇报告失败；提取相对附件引用供 doctor 检查。 |
-| 检索与缓存 | `crates/note-core/src/{index,search}.rs` | Tantivy 0.27.0 + `tantivy-jieba` 0.21.0；独立代码 analyzer；`<cache>/<vault-key>/v1/` generation + `CURRENT`；增量对账、严格全量哈希、缓存删除/损坏重建；成功对账/重建后清理不被 `CURRENT` 引用的 `gen-*` 孤儿 generation（含崩溃在 CURRENT 切换前/后）；搜索命中在落回源文件前重新校验索引路径仍在 vault 内；默认过滤、`omitted_*` 独立计数、源文件再校验；命中返回时效日期、核实者及信任评审信息。 |
-| 租约 | `crates/note-core/src/lease.rs` | TTL 惰性过期、fencing token、`LEASE_HELD`/`LEASE_LOST`、人工接管/保存/移动/删除使旧 token 失效；记录在 `<vault>/.note/leases/`，不在可删除缓存中。租约记录暂时不可写时改用独立的 `.revoked` 标记（所有校验先查标记，fail-closed），响应带警告。 |
-| 维护命令 | `crates/note-core/src/doctor.rs`、`crates/note-cli` | `note doctor`/`doctor --check`、`note reindex`、`note index status`、`note graph`、`note backlinks`、`note adopt`，以及配置、租约和人工入口命令；`doctor` 报告相对附件引用失效（`broken_attachments`、`broken_attachment`/`attachment_outside_vault`），不修改 Markdown。 |
-| MCP stdio | `crates/note-mcp`、`note mcp` | 行分隔 JSON-RPC 2.0；`initialize`/`notifications/initialized`/`tools/list`/`tools/call`；9 个工具（`note_*`，含 `note_lease`）；`instructions` 与双输出（`structuredContent` + 文本）；stdio 默认关闭，支持 `read-only` / `create-only` / `read-write` 模式；`note_create` 拒绝 `path`，`--mode` 省略时保留已有模式。 |
-| M0 文档与 CI | `.github/workflows/ci.yml`、`.gitignore`、`docs/{M0_DECISIONS,ACCEPTANCE_TESTS}.md`、[MCP 客户端配置](MCP_CLIENT_SETUP.md) | 三平台 Windows/Linux/macOS 真实 GitHub Actions（fmt、clippy、test）；验收用例映射与决策记录；实际运行记录见 §6。 |
+| Markdown 与存储 | `crates/note-core/src/{markdown,store,path_safety,platform,lock,fault}.rs` | frontmatter 拆分/校验/未知字段保留、正文 BLAKE3 摘要与整文件 revision、CRLF 保留、路径与链接/reparse point 约束、跨进程锁（超时 `BUSY`）、原子替换与直接删除；Windows `MoveFileExW(REPLACE_EXISTING \| WRITE_THROUGH)`；Unix `rename` 后 best-effort fsync 父目录；首次持锁清理孤儿 `.note-tmp-*.tmp`。 |
+| 应用服务 | `crates/note-core/src/service.rs` | `create/read/update/append/verify/trust/move/delete`、人工入口 `adopt`、创建与两阶段删除幂等、pending 恢复重验租约/revision、`superseded_by` 环检测、人工写使租约失效；幂等日志在 `<vault>/.note/idempotency/`。 |
+| 链接与图谱 | `crates/note-core/src/{links,links_store}.rs` | 标准相对链接、wikilink、块引用、嵌入、标题/块 ID、反向链接、图谱、歧义/缺失/嵌入环诊断；`note_move` 尽力改写入站链接并逐篇报告失败；doctor 检查相对附件引用。 |
+| 检索与缓存 | `crates/note-core/src/{index,search}.rs` | Tantivy 0.27.0 + `tantivy-jieba` 0.21.0；独立代码 analyzer；generation + `CURRENT`；增量对账、严格全量哈希、缓存删除/损坏重建；成功对账/重建后清理孤儿/旧 generation；搜索命中回源校验路径仍在 vault 内；默认过滤、`omitted_*` 独立计数、源文件再校验；返回时效、核实者及信任评审信息。 |
+| 租约 | `crates/note-core/src/lease.rs` | TTL 惰性过期、fencing token、`LEASE_HELD`/`LEASE_LOST`、人工接管/保存/移动/删除使旧 token 失效；`.note/leases/`；记录不可写时 `.revoked` fail-closed 标记并警告。 |
+| 维护命令 | `crates/note-core/src/doctor.rs`、`crates/note-cli` | `note doctor`/`doctor --check`、`reindex`、`index status`、`graph`、`backlinks`、`adopt`、配置/租约/人工入口命令；`doctor` 报告相对附件引用失效。 |
+| MCP stdio | `crates/note-mcp`、`note mcp` | 行分隔 JSON-RPC 2.0；`initialize`/`notifications/initialized`/`tools/list`/`tools/call`；9 个 `note_*` 工具；`instructions` 与双输出；默认关闭、`read-only`/`create-only`/`read-write`；`note_create` 拒绝 `path`，省略 `--mode` 保留已有模式。 |
+| MCP HTTP（M4） | `crates/note-mcp/src/http.rs`、`crates/note-mcp/tests/http_transport.rs` | 桌面托管的 stateless Streamable HTTP 单端点 `POST /mcp`；复用 `server::handle_message` 与全部工具/权限语义；必须 `Authorization: Bearer <token>`，常量时间比较，401 带 `WWW-Authenticate`，错误/日志不泄露令牌；请求 `200` JSON、通知/响应 `202`、GET/DELETE/其他方法 `/mcp` `405 + Allow: POST`、其他路径 `404`、坏 JSON `400`、错误 Content-Type `415`、body > 2 MiB `413`；默认只读由调用方传 `ReadOnly`，写开启传 `ReadWrite`；rustls PEM TLS；非 loopback 无 TLS 且未显式 `allow_remote_without_tls` 拒绝且不监听；`HttpServerHandle::{start,local_addr,is_running,shutdown}` 同步就绪、shutdown 等端口释放。 |
+| 后台运行时（M4） | `crates/note-runtime/src/{lib,settings,http_host,patrol,notifier,autostart,watcher,export,error}.rs` | `DesktopRuntime` facade；本机配置 `desktop-settings.toml` 与巡检状态 `patrol-state.json` 存在本机配置目录（测试可 `--config-dir`），不写 vault `.note/config.toml`；设置原子读写、未知字段保留、校验；HTTP 启动/停止/重启、失败回滚旧设置/旧服务与状态事件；文件监听防抖、忽略 `.note`/缓存、优雅关停；巡检复用 `doctor`/派生时效规则，按本机时区每日/间隔调度，错过最多补跑一次，finding key 去重、恢复后可重新通知，范围开关、暂停、最近运行、应用内通知中心；系统通知默认仅摘要/数量，`include_titles_in_notifications` 才带标题，失败不阻断运行；自启后端 `auto-launch`（当前可执行文件 + `--hidden`）；安全 HTML 导出（转义原文 HTML、CSP、不加载远程资源、显示时效/信任/核实者/来源）。 |
+| 桌面应用（M3 + M4 UI） | `crates/note-desktop/src/**`、`tests/{desktop_logic,headless_ui}.rs` | eframe/egui 0.38.1 原生应用（glow，无 WebView）。三栏 UI：列表/搜索/筛选/排序；评审视图（待复核/过期/未核实/未信任/链接与块/索引异常）；块级 WYSIWYG + 源码模式（标题/段落/列表/任务/代码/引用/表格/分隔线/链接/wikilink/块 ID/块引用与嵌入；原样保留未编辑块与未知语法/原始 HTML）；反向链接面板；全库/邻域图谱（圆形/网格、孤立/断链/标签过滤）；嵌入只读展开与缺失/环诊断；元数据/时效/核实/信任评审（人工入口 `human`，AI 来源独立展示）；保存/核实/信任/归档/移动/直接删除/纳管；冲突检测与重新加载/差异/保留副本/取消；AI 租约提示与接管；设置页（stdio 模式、HTTP 地址端口令牌写入/TLS/可信代理确认/状态错误、自启、托盘驻留、巡检时间/间隔/范围、系统/应用内通知、标题开关、暂停恢复、立即运行、最近运行）；通知中心与跳转；托盘（`tray-icon`/`muda`，RGBA 自绘）与关窗驻留/显式退出；HTML 导出到 `<vault>/exports/<净化标题>.html`；`--vault/--cache-dir/--config-dir/--hidden`。 |
+| CI | `.github/workflows/ci.yml` | 三平台 Windows/Ubuntu/macOS fmt、clippy、test；Ubuntu 增装 eframe/tray-icon 原生库后编译整个 workspace（含 GUI crate）。 |
 
 ## 2. 使用入口
 
@@ -30,78 +33,97 @@ note --vault "<VAULT_PATH>" adopt "notes/unmanaged.md" --title "被纳管标题"
 note --vault "<VAULT_PATH>" doctor --check
 note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 note --vault "<VAULT_PATH>" mcp
+cargo run -p note-desktop -- --vault "<VAULT_PATH>"
 ```
 
-- 缓存默认位于操作系统用户缓存目录；可用 `--cache-dir "<CACHE_ROOT>"` 或 `NOTE_CACHE_DIR` 覆盖缓存根目录（实际索引仍在其下的 `<vault-key>/v1/`）。缓存可整个删除，下一次搜索从 Markdown 重建。
-- `--vault` 可用 `NOTE_VAULT` 或当前已初始化目录；`note init` 只创建 `.note/config.toml`、`notes/`、`assets/`，不会初始化 Git 或自动提交。
-- stdio MCP 默认关闭。手动开启后由 AI 客户端启动 `note mcp --vault "<VAULT_PATH>"`，**不要求桌面应用运行**；客户端配置、规则模板与协议版本见 [MCP_CLIENT_SETUP.md](MCP_CLIENT_SETUP.md)。`note config set-stdio` 的 `--mode` 可省略（保留当前模式；首次默认 `read-write`），关闭再开启不会重置只读/仅创建模式。
-- `note adopt "<PATH>" [--title "<TITLE>"]` 是人工 CLI 入口（MCP 不提供）：把未纳管 Markdown 的完整原文保留为正文（包括旧的不合法 frontmatter），分配新 `id` 与未核实/未信任系统字段；随后可按正常流程 `verify`/`trust`。无效 UTF-8 拒绝改写。
-- 运行时状态目录为 `.note/locks/`、`.note/leases/`（含 `.revoked` 标记）与 `.note/idempotency/`（不含正文的创建/删除幂等日志）；均已列入 `.gitignore`，不应备份或同步。
-- `Cargo.lock` 保留在仓库中并固定实际依赖版本；M0–M2 不包含 `rmcp` 或 WebView/GUI 依赖。
+- 桌面应用入口：`note-desktop [--vault <DIR>] [--cache-dir <DIR>] [--config-dir <DIR>] [--hidden]`；缺省 vault 为 `NOTE_VAULT` 或当前目录。`--hidden` 以隐藏窗口启动以驻留托盘；如果当前环境托盘不可用，程序自动显示窗口以免成为不可操作的后台进程。
+- 首次启动全部后台与 HTTP 开关默认关闭，关闭窗口即退出；在设置页显式开启 HTTP、巡检/通知、自启或托盘驻留后关窗隐藏到托盘驻留；顶栏或托盘“退出”调用 `DesktopRuntime::shutdown` 停止 HTTP、巡检调度、监听/通知并退出进程。
+- 缓存默认位于操作系统用户缓存目录；`--cache-dir "<CACHE_ROOT>"` 或 `NOTE_CACHE_DIR` 覆盖缓存根目录。`--vault` 可用 `NOTE_VAULT`。
+- stdio MCP 默认关闭。手动开启（CLI `config set-stdio` 或桌面设置页）后由 AI 客户端启动 `note mcp --vault "<VAULT_PATH>"`，不要求桌面应用运行；`--mode` 关闭再开启不会重置已有模式。
+- HTTP MCP 默认关闭且默认只读，仅在桌面设置页开启并需要非空 Bearer 令牌；监听地址默认 `127.0.0.1:8790`，可改端口/地址，写权限需显式开启；桌面设置页可生成/复制/轮换令牌并查看状态。HTTP 需桌面应用运行；当前单进程对应一个 `--vault`，没有应用内切换 vault 的 UI，换 vault 请退出后以新 `--vault` 重启（退出会停止旧服务）。
+- 本机桌面配置默认在操作系统用户配置目录（`directories` 的 `ProjectDirs` 路径；测试/隔离用 `--config-dir`），包含 `desktop-settings.toml` 与 `patrol-state.json`。**令牌以本机设置文件形式保存**（Unix 设 0600；Windows 依赖用户配置目录 ACL），不在 vault 中，不是操作系统密钥链；请保护该配置目录，不要把令牌/设置文件提交或同步。stdio 开关属 vault 配置 `.note/config.toml`。
+- 桌面设置页的 “HTML 导出” 写到 vault 下 `exports/<净化标题>.html`（覆盖同 slug 文件；不写任意路径）。只有应用内通知的点击跳转；系统通知只是摘要提醒。
+- 运行时状态目录 `.note/locks/`、`.note/leases/`、`.note/idempotency/` 与 vault 内 `exports/`（如使用导出）均不应作为需要同步的笔记内容；`.note/` 已被 `.gitignore` 忽略，`exports/` 是否纳入版本管理由用户自行决定。
 
-## 3. 本轮实际验证记录
+## 3. 本地实际验证记录
 
-验证环境：本地 Windows 环境，`rustc 1.100.1`、`cargo 1.100.1`；时间 2026-12-18（Asia/Shanghai）。以下仅为本地执行记录，不等同于 GitHub Actions 三平台结果。
+验证环境：本地 Windows，`rustc 1.100.1`、`cargo 1.100.1`；时间 2026-12-18（Asia/Shanghai）。以下为本地执行记录，不等同于三平台 CI 或真实桌面人工验收。
 
 | 命令 | 结果 |
 |---|---|
 | `cargo fmt --all -- --check` | 通过 |
-| `cargo clippy --workspace --all-targets -- -D warnings` | 通过（无告警） |
-| `cargo test --workspace --all-targets` | 通过：56 个测试，0 失败，0 忽略（核心 38、MCP 协议 6、CLI/MCP 端到端 5、崩溃/故障注入 7） |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 通过（无告警；移除未使用 workspace 依赖后复核） |
+| `cargo test --workspace --all-targets` | **通过：237 个测试，0 失败、0 忽略** |
 
-测试分布（含 2 个 `#[cfg(windows)]` 专项与 7 个仅在 `debug_assertions` 下编译的 `NOTE_TEST_FAULT` 故障注入测试；因此非 Windows 可运行 54 个，release 测试运行会跳过这 7 个崩溃测试）：
+测试分布（Windows；共 237）：
 
-- `crates/note-core/tests/storage_and_lock.rs`（7）：路径/便携命名规则、以真实 Windows 目录联接/Unix 符号链接替换 `notes/` 后默认/显式创建与按路径读取被拒绝且不进入索引、原子替换无残留、目标存在不覆盖、同进程锁超时 `BUSY`、真实子进程持锁（握手信号释放，无固定 sleep 窗口）的跨进程锁竞争与恢复。
-- `crates/note-core/tests/markdown_and_model.rs`（6）：未知 frontmatter 字段保留、CRLF/BOM、异常文档降级未纳管、补丁/默认值反序列化、时效优先级与日期边界、信任摘要绑定、三态复核策略、IANA 时区跨日边界。
-- `crates/note-core/tests/links_graph.rs`（5）：四类链接解析、代码区忽略、目标解析/歧义/缺失/嵌入环诊断、目标集合变化后的重解析、移动链接替换与范围校验。
-- `crates/note-core/tests/service_notes.rs`（6）：上述 5 项服务语义，以及未纳管 Markdown 人工 `adopt`（原文保留、新 id、可继续 verify/trust、重复 adopt 与无效 UTF-8 拒绝）。
-- `crates/note-core/tests/search_cache.rs`（6）：`omitted_*` 独立计数与过滤、中文/代码/错误码查询与查询注入安全（无词查询严格返回 `INVALID_INPUT`）、缓存删除/`CURRENT`/图谱/索引损坏重建、索引失败时 Markdown 先提交并可恢复、外部编辑/信任失效/`doctor --check`/重复 ID/未纳管/外部重命名与删除、并发同 revision 恰一成功且持久化 revision 等于胜出者返回 revision。
-- `crates/note-core/tests/move_delete_lease.rs`（8）：移动保留 id/revision、四类入站链接改写、重试幂等、冲突/越界、不更新回链后的 doctor 断链；Windows 专项用真实文件共享锁触发逐篇回链部分失败（`updated`/`failed` 同时非空、不回滚移动）；`doctor` 报告移动后失效的相对附件引用、忽略远程/行内代码/围栏代码中的引用；直接删除无 trash 与幂等重试；pending 删除恢复重验租约与调用方 revision（接管后旧 token `LEASE_LOST`、错 revision 冲突且保留文件）；AI 租约与人工接管；TTL、续期、释放、fencing、人工保存/移动使旧 token `LEASE_LOST`；Windows 专项在租约文件被占用时人工保存走 `.revoked` fail-closed 标记并警告、旧 token `LEASE_LOST`、后续 acquire 清除标记。
-- `crates/note-mcp/tests/protocol.rs`（6）：四个 MCP 协议版本协商、`instructions`、JSON-RPC 与工具错误区分、9 工具 schema、写权限模式、`note_read` 路径/越界、租约续期与释放、冲突提示。
-- `crates/note-cli/tests/cli_and_mcp.rs`（5）：CLI 全流程与退出码（含 `adopt`、配置关闭/重开保留 `read-only` 模式）、stdio 默认拒绝/手动开启、真实子进程 stdio 全流程（创建→评审→核实→更新失效→复核→租约→移动→删除幂等）、外部编辑后默认搜索隐藏与重评恢复（含中文/代码检索）、只读模式/畸形输入、两个 CLI 进程同 revision 冲突。
-- `crates/note-cli/tests/crash_recovery.rs`（7，`#![cfg(debug_assertions)]`）：真实 `note` 子进程在 `NOTE_TEST_FAULT` 注入点被 `abort` 或原子替换注入 I/O 失败后，由新进程恢复——
-  1. Markdown 写入在临时文件刚创建/半写/写后未 fsync/替换前中止：源文件逐个字节保持旧提交，父进程验证孤儿临时文件存在，随后 `doctor --check` 触发清理且无残留，下一次正常更新成功。
-  2. 替换后中止：新源文件完整落盘，旧 revision 冲突；默认搜索 reconcile 后不返回未信任笔记，放宽搜索能读到且 `trust.effective=untrusted`/`trust.declared=untrusted`（经 `note` 的更新在写盘前已清空信任）；索引不回滚源文件。
-  3. 模拟掉电后 rename 丢失：正常写入 v1 后把旧 v0 源字节写回（缓存/manifest 仍是 v1），新进程对账把索引收敛回 v0，旧 token、旧信任与 body 按 Markdown 恢复，v1 词条不再命中。
-  4. 删除在 pending 记录后/unlink 后中止：分别重试同一幂等键恢复（`already_deleted=false/true`），幂等日志 pending→completed、无 `.note/trash/`、索引最终移除。
-  5. 索引重建在 CURRENT 切换前中止（旧 generation 仍服务、孤儿 generation 被回收）与增量提交在 Tantivy commit 后/manifest 写入前中止（manifest 仍旧，下一次搜索幂等重放、新旧词条正确，外部改正文的信任失效为 `body_changed`）；`doctor --check` 与无临时文件断言通过。
-  6. `.note/leases` 下原子替换全部注入 I/O 失败时，人工保存在响应中明确警告 `lease invalidation failed` 且不落 `.revoked`；旧 token 在降级状态仍可用（真实复现并断言），故障解除后 `lease takeover` 成功并让旧 token 返回 `LEASE_LOST`。
-  7. 移动在 `atomic_move_no_replace` 前/后中止：之前中止时源/链接未变，正常重试成功并改写入站链接；之后中止时目标文件字节完整、id 可查，`doctor` 报告尚未改写的入站断链，重试同路径移动为幂等成功（旧链接仍留给 doctor 报告，不假装修复）。
+| Crate/测试 | 数量 | 覆盖概要 |
+|---|---:|---|
+| `note-core` | 38 | 存储/锁/原子替换、Markdown/模型、链接图谱、服务与 adopt、搜索/缓存对账/外部编辑、移动/删除/租约；含 2 个 Windows 专项与 1 个 Unix 专项目标。 |
+| `note-cli`：`cli_and_mcp`(5) + `crash_recovery`(7) | 12 | CLI/真实子进程 stdio、外部编辑/信任失效、租约、冲突；7 项 debug-only 模拟掉电/故障注入（临时文件、替换、模拟丢 rename、删除 pending/unlink、移动前后、索引 commit/generation 切换、租约双写失败）在新进程恢复并清理孤儿。 |
+| `note-mcp`：`protocol`(6) + `http_transport`(11) | 17 | 原 M2 协议/权限/错误；真实 TCP/TLS HTTP：401 无/错令牌、错误 scheme/篡改、只读全部写工具 READ_ONLY、写开启 create/update 与 revision 冲突、initialize 版本回退、tools/list、通知 202、未知方法/工具、GET/DELETE/PUT 405、非 /mcp 404、Content-Type 415、>2MiB 413、空 token/TLS 畸形/非 loopback 无 TLS 拒绝、rcgen 自签 HTTPS 握手、shutdown 后端口释放、与直接 core/stdio 共用 vault、6 并发写恰 1 成功。 |
+| `note-runtime` | 71 | 单元 44 + `settings_runtime` 11 + `http_hosting` 4 + `patrol_flow` 7 + `export_html` 4 + `watcher_runtime` 1：设置原子/未知字段/校验/不写 vault、令牌 Debug 脱敏、巡检只读/范围/去重/恢复重报/补跑一次/暂停/标题不泄/通知失败/持久化/调度线程、真实 TCP HTTP 启停/令牌轮换/只读→写入/失败回滚/端口释放、监听防抖/忽略 `.note`/shutdown、HTML 注入转义/CSP/来源信息/精确目标路径。 |
+| `note-desktop`：单元 78 + `desktop_logic` 6 + `headless_ui` 1 + `review_fixes` 14 | 99 | 块解析/原样保留/未知语法与 raw HTML/任务/表格对齐/往返、源码⇄块切换；冲突/外部修改/保留副本、租约/人工保存/接管、元数据/核实/信任 human、筛选/评审/图谱偏好、设置/HTTP 状态/导出；无窗口驱动真实 `egui::Context::run_ui` 渲染 `NoteApp::render_ui` 全视图/模式/冲突/租约/设置/通知/归档（约 500 帧级）；`review_fixes` 覆盖关窗/退出/重载未保存保护、冲突副本保留元数据、代码围栏安全序列化、删除幂等键复用、托盘不可用降级、跨日派生刷新、后台刷新 worker 与设置草稿保留。 |
 
-## 4. 验收口径对照（详见 [ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md) §3）
+- 原 M0–M2 非 Windows 差异：2 个 `#[cfg(windows)]` 锁/目录联接测试在非 Windows 跳过，7 个崩溃测试仅 `debug_assertions` 构建包含（CI 三平台 debug 均运行）；其余原 56 项分布在三平台真实运行。M3/M4 新测试的跨平台计数见 §6.1。
+- **桌面二进制进程级冒烟**（lead 实际运行，2026-12-18，临时 vault/cache/config，测试后已终止进程并清理）：`note-desktop --help` 退出 0 并打印用法；不存在 vault 的启动退出 1 且不创建目录/配置；用 `note init` 初始化临时 vault 后，以 `--vault <TEMP_VAULT> --cache-dir <TEMP_CACHE> --config-dir <TEMP_CONFIG> --hidden` 启动，进程存活 5 秒、stderr 为空，随后由测试脚本强制终止。该冒烟只证明原生窗口后端/运行时启动不立即崩溃；未观察真实窗口内容、托盘菜单或点击交互，不作为人工 GUI/托盘验收。
+- 本地测试覆盖是逻辑/集成/无头渲染层面的结果；未执行真实窗口点击、原生托盘菜单、真实系统 Toast、真实自启注册/登录、真实外链打开（见 §5.2、§7）。
+
+## 4. 验收口径对照（详见 [ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md) §3–§4）
 
 | 口径 | 当前结论 |
 |---|---|
-| A01、A02、A04、A05、A06、A10、A12 | 本地自动化通过（stdio + 核心/CLI；GUI 入口属 M3，不在此结论内）。A05 的边界/策略由核心测试覆盖，MCP 侧覆盖默认未核实未信任、`note_verify` 记 `ai`、`review_policy=none` 与默认过滤；未纳管文件现可经人工 `note adopt` 后进入正常核实/信任流程（GUI 纳管入口属 M3）。A12 的归档 `include_inactive` 由核心测试覆盖。 |
-| A03 | 核心与 stdio 的信任可见性、元数据/正文更新与旧 revision 冲突通过；GUI 保存场景未实施（M3）。 |
-| A07 | stdio 的 stdout 纯净、EOF 退出与不依赖桌面进程已验证；HTTP/后台驻留/托盘/自启属 M4，未实施。 |
-| A08、A09、A13、A14、A15 | 本轮覆盖部分通过：并发/租约/缓存故障/外部变更/路径越界（真实符号链接/Windows 目录联接测试）/移动/图谱/stdio 默认关闭已有测试；新增模拟掉电/进程中止/故障注入测试覆盖写入、替换、pending/unlink 删除、移动前后、索引 generation 切换/增量提交、租约双写失败；A13 的逐篇部分失败与相对附件引用失效由 Windows 本地真实文件共享锁/移动场景验证（MCP 进程层 `failed` 非空分支未触发）；桌面应用（M3）、HTTP（M4）、开机自启/托盘/通知/巡检（M4）未实施。三平台真实 CI 与真实 AI 客户端结果见 §6。 |
-| A11、A17 | A11 的三平台 CI 结果见 §6；开机自启、托盘、通知、后台巡检属 M4，仍未实施。 |
-| A16 | 本轮未引入性能基准、压力测试或调优；M5 才进行。 |
+| A01、A02、A04、A05、A06、A10、A12 | M1/M2 自动化通过（stdio + 核心/CLI）；M3 桌面逻辑/无头测试覆盖人工核实/信任/评审/归档/新建/纳管/删除等流程（见 `desktop_logic.rs`/`headless_ui.rs`），但真实 GUI 人工验收未做。A01/A05 等真实 AI 会话证据见 §6.2；A12 的 GUI 删除二次确认/幂等键逻辑由测试覆盖。 |
+| A03 | 核心/stdio 信任可见性与旧 revision 冲突通过；GUI 保存元数据/正文后下一次搜索可见、旧 revision 不覆盖人的修改由 `desktop_logic` 真实临时 vault 集成测试覆盖（非真实窗口）。 |
+| A07 | 无后台能力关闭即退出、后台能力开启关窗隐藏、显式退出停止 HTTP/巡检/监听、`--hidden` 的**代码路径与逻辑测试**已实现；真实托盘/窗口/进程驻留人工验收未做；stdio stdout 纯净由原测试覆盖。 |
+| A08、A09、A13、A14、A15 | 原覆盖 + M3/M4 新增：HTTP 401/只读/写入/TLS/非 loopback 拒绝/并发；运行时巡检只读/去重；桌面块往返/未编辑原文保留/原始 HTML 不执行/外链协议校验/图片不加载/嵌入环诊断/冲突不静默覆盖；真实三平台 CI 结果见 §6.1；A13 的 Windows 共享锁部分失败与 MCP 进程层 `failed` 非空分支限制仍在。 |
+| A11、A17 | A11 三平台 CI 记录见 §6.1；A17 的巡检调度/只读/去重/通知摘要/暂停/自启适配/托盘逻辑已实现并自动化测试，但真实开机自启注册与登录后隐藏启动、真实系统点击跳转与真实托盘未人工验收。 |
+| A16 | 未引入性能基准/压力测试/检索调优；M5 才进行。 |
 
-## 5. 未完成、边界与已知限制
+## 5. M3/M4 已验证实现边界（必须如实向用户说明）
 
-- **M3/M4/M5 未实施**：没有 `note-desktop`、egui 编辑器/图谱/反向链接面板、HTTP MCP、系统托盘、开机自启、后台巡检/通知或 HTML 导出；架构文档中这些仍是后续契约。M5 仅做性能与检索质量调优，不再承担边界/故障恢复测试。
-- **已验证范围与剩余跨平台未知**：GitHub Actions 三平台已真实运行成功（§6），DeepSeek Harness 真实模型会话已验证检索、自主先搜、create/verify/trust/search/read（§6）。仍未验证：真实 AI 会话经模型调用 `note_move`/`note_delete`/`note_lease`（这些由 stdio 子进程端到端测试覆盖）；Windows 目录联接/文件锁特定行为不能从 Linux/macOS 运行外推；大小写不敏感与 Unicode 规范化等价尚无专项测试（不宣称完全覆盖）。
-- **持久性与掉电边界（当前阶段已做模拟）**：临时文件先 `sync_all`；Windows 原子替换请求 `MOVEFILE_WRITE_THROUGH`；Unix `rename` 后父目录 fsync 为 best-effort（失败不反悔已提交替换），Windows 未单独刷目录。已用 `NOTE_TEST_FAULT` 调试注入在临时文件创建/半写/fsync/替换前、替换后、移动前后、删除 pending/unlink 后、索引 commit 后/manifest 前、generation 切换后等边界真实中止子进程，并由新进程恢复（7 项崩溃测试，见 §3）。这验证应用层提交顺序、孤儿清理与索引/幂等恢复；**不是硬件断电/断电仪测试**，不证明真实掉电瞬间的文件系统元数据持久性或所有盘上状态，也不把 Unix 目录 fsync 升级为硬保证。
-- **外部编辑边界**：`note` 不强制外部编辑器遵守锁/revision；同一篇笔记不要同时在多个地方修改。外部编辑若刻意保留相同大小与 mtime，快速对账可能看不到变化，但读取/搜索会按源文件重校验，`note doctor --check` / `note reindex` / 重建缓存会做全量哈希并修复。
-- **移动与附件**：`note_move` 只原子移动笔记文件，不移动附件、目录或整篇笔记的出站相对链接；入站链接改写只处理可纳管笔记，未纳管来源会被跳过并给出警告，由 `doctor` 报告残留。入站链接改写跨多篇、非事务，部分失败不回滚移动。相对附件引用（含图片/非 `.md` 链接）失效由 `doctor` 的 `broken_attachments` 报告，不自动修复，也不检查 HTML `<img>`/`srcset` 等非 Markdown 语法。
-- **纳管边界**：`note adopt` 是人工 CLI 路径；MCP 不提供纳管/任意路径创建，GUI 纳管入口属 M3。adopt 将旧文件全部文本保留为正文，不自动迁移/修复其中不合法的 YAML；无效 UTF-8 被拒绝而非有损转换。非笔记附件通过 Web/嵌入读取的权限边界属 M3 GUI，当前未提供附件浏览功能。
-- **租约失效降级（已注入验证）**：正常路径替换租约记录；若记录文件被占用，落独立 `.revoked` 标记使旧 token 仍失败关闭并在人工写响应给出警告（Windows 文件共享锁专项）。若租约记录与 `.revoked` 标记都写失败（如磁盘满/目录不可写），响应明确警告 `lease invalidation failed`，但该降级状态下旧 token 仍可能被接受，直到 `note lease takeover <id>` 成功清理；`crash_recovery.rs` 通过真实 I/O 故障注入复现并断言该行为与恢复路径。`doctor` 当前不单独列出失效标记或损坏租约文件。
-- **幂等日志增长**：`.note/idempotency/` 内的创建/删除记录（仅 id/路径/revision/幂等键，不含正文）当前不自动清理，长期使用需后续维护/清理策略（属 M3/M4 范围）；创建幂等键 `request_id` 存在 frontmatter 中，不进入结构化输出或搜索命中，但会随 `note_read.raw` 的完整原文可见。
-- **未做安全边界声明**：`trusted` 是质量/来源评审流程，不是防提示注入的硬边界；`note_delete` 的“用户明确同意”是 AI 行为规则，服务端不验证对话同意。当前不支持多设备同时写入、自动合并、CRDT、内置版本历史或回收站。
-- **暂不支持的 MCP 协议版本**：M0–M2 协议白名单为 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`；未宣称支持 `2026-07-28`。
+### 5.1 桌面编辑器与界面
+
+- **块级 WYSIWYG**：默认以自绘样式呈现标题/段落/列表/任务/代码/引用/表格/链接/wikilink/块 ID/行内格式与嵌入；点击块进入该块编辑态时，行内 Markdown 源文本可见（无原位富文本光标编辑）。未编辑块逐字节保留；仅被编辑的块重序列化；表格编辑保留列对齐并重建分隔行；任务勾选改写 `[ ]/[x]`。这是 MVP 的块级 WYSIWYG，不是逐字符富文本/全功能 Markdown 编辑器；源码模式可编辑整篇正文并与块模式往返。
+- **HTML/嵌入安全**：原始 HTML 与未知语法只按源文本显示/编辑，不执行；远程与本地图片都只显示占位，不自动加载、不读取附件；嵌入支持笔记/块/标题（基于已保存链接图，编辑后需保存刷新），不支持媒体嵌入；行内 `![[...]]` 仅为可点击占位，不内联展开；缺失/歧义/缺块/缺标题/嵌入环/深度上限有提示。外链仅 `http/https` 在点击后交给系统默认浏览器打开，其他 scheme 拒绝；真实外链打开未人工验收。本地链接依赖 core 解析；同笔记标题链接只状态提示不滚动；跨笔记标题/块引用打开笔记但不自动滚动到标题位置。
+- **元数据/评审/操作**：人工核实/信任评审走 human 入口，依据必填规则由 core/表单校验；AI 核实与 AI 评审始终显示为 AI。保存/核实/信任/移动/删除等遇未保存正文或元数据修改会先要求保存或放弃，避免覆盖；归档可与待保存正文/元数据一起保存为 `archived`；直接删除需界面二次确认并明确不可恢复。存在有效 AI 租约时显示到期信息，支持接管，人工保存/接管使旧 token 失效（core 验证）。保存冲突提供重新加载/查看差异/保留我的副本（另存新笔记）/取消，不静默覆盖；干净缓冲外部变更自动重载，脏缓冲不替换。
+- **列表/搜索/性能**：空搜索词通过 graph + 逐篇读取枚举全部笔记；非空搜索走 core `search`（limit 2000），未做虚拟化/增量 UI 优化；每次保存/外部事件会刷新列表/评审/图谱/反向链接（M5 再做优化）。评审视图调用 `graph + doctor`。折叠/嵌入展开每帧按需读取（无缓存）。
+- **未纳管笔记**：无有效 frontmatter/ID 的笔记可读取展示并显示评审/导出限制；桌面提供人工“纳管（adopt）”按钮（保留原文为新笔记正文，不自动修复旧 YAML）；纳管前不能当普通笔记保存/核实/信任/移动/删除/导出。MCP 不提供纳管；真实 GUI 纳管点击未人工验收，逻辑测试覆盖。
+
+### 5.2 托盘、后台与通知
+
+- **真实交互尚未人工验收**：`tray-icon`/`muda` 托盘图标/菜单、关窗隐藏与显式退出、`--hidden` 纯托盘启动、原生系统 Toast、真实外链打开都由代码与逻辑测试覆盖并编译通过，但未在本机真实点击/登录验收；`--hidden` 在托盘初始化失败时会自动显示窗口，避免不可操作后台进程。
+- **系统通知**：`notify-rust 4.19` 作为平台后端 best-effort（Linux XDG、macOS Notification Center、Windows 代码路径已编译，但 Windows 真实 Toast 行为未人工验收）；失败记录在巡检运行/错误事件中，不影响应用内通知/去重状态。通知点击跳转未接入系统后端；应用内通知中心支持点击跳转对应视图/设置。系统通知默认只发摘要/数量，只有设置 `include_titles_in_notifications=true` 才追加最多 5 个新 finding 标题；`notifications_paused` 只抑制系统通知，应用内仍按 `in_app_notifications` 记录。
+- **巡检语义**：调用 `doctor` 只读检查（不改写 Markdown、不调用写服务/AI）；范围按 `review_expired`（待复核/过期/信任失效）、`link_structure`（断链/歧义/块/嵌入环/重复 ID/非法 superseded_by/附件/unmanaged 等 doctor issue）、`index_health` 归组；普通未核实/未信任不产生 finding。仅当本轮有**新出现**的 finding 才发通知（每轮最多一条应用内通知，最多保留 200 条，最新在前）；持续存在的问题不重复通知，恢复后从已通知集合移除，以后重新出现可再通知。调度按本机墙钟；错过多轮最多补跑一次；调度线程以真实 UTC 计时（记录时间用 `NoteService::now`），测试用 fake notifier、不实际弹系统通知。`shutdown` 可能等待当前巡检完成（含锁超时上限）。
+- **开机自启**：仅用户显式切换时应用 `auto-launch`（当前可执行路径 + `--hidden`）；未在测试中真改注册表/LaunchAgent/XDG autostart，真实注册/取消、登录后隐藏启动行为未验收；失败返回错误/事件，不静默声称成功。托盘驻留、自启、巡检、HTTP 任一开启时关窗保留后台；全部关闭则关窗退出。
+- **本机配置与令牌**：`desktop-settings.toml`、`patrol-state.json` 在用户配置目录（`--config-dir` 可隔离）；不写入 vault `.note/config.toml`。设置保存为临时文件+fsync+rename 原子写，未知字段保留；Unix 0600，Windows 依赖用户目录 ACL。Bearer token 保存于本机设置文件（明文，非 OS 密钥链）；不会进入日志/错误文本/仓库，但请保护配置目录。设置更新先校验/持久化再应用，HTTP 启动失败回滚旧设置和旧服务并显示错误。
+- **stdio 设置**：桌面设置页通过克隆的 `NoteService` 调 `set_stdio_config` 写 vault `.note/config.toml`；runtime 内部保存的 `NoteService` 克隆不会热更新该配置，但 runtime 不读取 stdio 配置，stdio 客户端独立启动，因此无功能影响；此细节作为实现注记保留。
+- **文件监听**：`notify` 递归监听 vault 并防抖合并；忽略 `.note` 与缓存；只触发 UI 刷新/对账信号，不承担正确性，事件丢失时保存/搜索仍按 core 对账。真实 Linux/macOS 文件监听由 CI 测试运行（若平台事件可用）；本机 Windows 测试通过。
+
+### 5.3 HTTP MCP 与 HTML 导出
+
+- **HTTP 协议边界**：stateless Streamable HTTP 子集：单端点 `POST /mcp`，请求返回 `application/json`，通知/响应 `202`，不提供 GET SSE 主动流、不签发 `Mcp-Session-Id`/不实现 DELETE 会话终止（GET/DELETE 返回 405 + `Allow: POST`）；工具请求/响应与现有 MCP 语义一致并支持四个协议版本回退。请求体上限 2 MiB；只做 Bearer token，不提供 CORS 浏览器登录/多用户/配额/审计；默认仅绑定 loopback；非 loopback 必须配置 TLS PEM 或显式 `allow_remote_without_tls=true`（用于可信 TLS 反向代理后的显式确认）；非 loopback 正向实际监听（带 TLS 或显式 allow）未在测试中做（避免暴露本机网卡），loopback TLS 真实握手与非 loopback 无 TLS 拒绝已测试。桌面设置页 TLS 路径经 runtime 映射传给 HTTP handle；TLS 端到端握手在 note-mcp 测试中验证，runtime 自身仅覆盖映射/错误，不重复 TLS 测试。
+- **令牌生成**：`generate_bearer_token` 为 `note_` + 4 个 ULID（独立随机部分共 320 位）；`HttpServerConfig` Debug 以 `<redacted>` 隐藏令牌，错误不泄露 token。轮换后旧令牌立即 401（真实 TCP 测试覆盖）。
+- **HTML 导出**：`note_runtime::export_note_html(note,id,dest)` 的 `dest` 是完整目标文件路径（自动创建父目录，若 dest 已是目录报错）；额外 `export_note_html_path` 返回最终路径。GUI 导出 `<vault>/exports/<净化标题>.html`，固定覆盖同 slug 文件；读磁盘已保存版本（有未保存修改时状态栏提示）。生成自包含 HTML，转义原始 Markdown/HTML、禁止脚本执行、CSP 限制远程资源；测试覆盖 `<script>`/`<img onerror>` 注入转义。**无 PDF 导出**；HTML 仅单篇，不是站点/全库发布器。Markdown→HTML 为自研基础渲染（标题/段落/列表/代码/引用/链接等），不承诺完整 CommonMark 扩展。
+
+### 5.4 独立审查后的修复与仍保留的限制（2026-12-18）
+
+- 独立只读审查覆盖 `note-mcp::http`、`note-runtime` 与 `note-desktop`；HTTP 鉴权/TLS/绑定/请求体边界、设置原子与回滚、巡检只读/去重、watch 与导出转义未发现可复现绕过。审查确认的主要问题已修复并补回归测试（`note-desktop/tests/review_fixes.rs` 14 项 + 模块单测）：关窗/顶部退出/托盘退出/重新加载的未保存确认（保存失败不退出、取消保留内容）；冲突“保留我的副本”携带并保留本地元数据草稿；代码块安全围栏长度/字符与 info 冲突处理、重新解析校验；删除确认态生成并跨失败/冲突重试复用同一幂等键（成功或明确取消才清空）；副本已保存但原笔记重载失败时保留冲突/缓冲并如实报错；托盘不可用（或工具提示更新报告失败）时不隐藏成无入口进程；同 revision 刷新派生时效/`today`/警告而不碰脏缓冲；后台刷新 worker 承接全库列表/搜索/体检/图谱/反向链接/重建索引；后台设置保存失败保留用户草稿；`HttpSettings`/`DesktopSettings`/`HttpForm` Debug 脱敏；巡检范围标签改为“待复核/已过期/信任失效”。
+- **手动“立即运行巡检”仍是同步调用**：`DesktopRuntime::run_patrol_now(&mut self)` 当前为阻塞 API，UI 线程调用它并在完成后才收到结果；这可能在全库扫描/等待 vault 锁时短暂阻塞界面。定时巡检在 runtime 自己的线程运行，巡检完成后的 UI 刷新走 RefreshWorker；只有手动立即运行未移入 worker，是本轮未完成的后台化项（不宣称全部后台化）。
+- **托盘运行期静默失效不可完全感知**：仅在 `tray-icon`/tooltip 更新返回错误时丢弃托盘并降级；若 OS 不报错地移除图标，应用无法感知。`--hidden` 启动且初始化失败时会显示窗口；正常启动后托盘被静默移除的极端情况没有额外恢复入口，属已知边界。
+- **“保留我的副本”语义**：副本标题为本地草稿标题 + “（冲突副本）”（空标题回退磁盘标题+后缀），正文/可编辑元数据来自当前本地草稿；aliases 不在表单中编辑、沿用原笔记；副本始终 `verified=false/untrusted`，不伪造核实/信任；对 `CreateInput` 不支持的字段（如 archived/deprecated/复核/过期/`superseded_by`）在创建后经人工更新补齐，补齐失败如实返回“副本已建但元数据不完整”并保留冲突/草稿。
+- **刷新 worker 单 vault 假设**：应用生命周期内 vault 固定（`--vault` 启动）；worker 崩溃/启动失败会显式记录 `refresh_error` 并退回同步一次，不静默假装异步；空搜索词过滤在 UI 纯内存完成，全文搜索与全库读取在 worker。M5 再做真正性能优化。
+- **测试层次限制**：`headless_ui` 通过 `egui::Context::run_ui` 真实渲染多帧且 `refresh_worker.is_some()` 断言已走 worker，`review_fixes` 驱动真实 `NoteApp` 状态机/临时 vault/runtime；但没有模拟真实鼠标键盘输入事件、没有真实窗口/原生托盘/系统 Toast/浏览器点击，不能证明按钮在真实 OS 窗口中的可操作性。该人工验收仍是未完成项。
 
 ## 6. 真实 CI 与真实 AI 客户端验证记录（2026-12-18）
 
 ### 6.1 GitHub Actions 三平台 CI
 
-仓库 `sorbte/note` 的 master 分支已实际触发并完成 GitHub Actions（`.github/workflows/ci.yml`，每平台执行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets`）：
+仓库 `sorbte/note` 的 master 分支已实际触发 GitHub Actions（`.github/workflows/ci.yml`，每平台执行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets`；Ubuntu 增装 eframe/tray-icon 所需原生库）：
 
-- 运行：[CI #50104476882](https://github.com/sorbte/note/actions/runs/50104476882)，提交 `f38efaa`（含 6 项崩溃/故障注入测试的版本），**Windows、Ubuntu、macOS 三个 job 全部成功**。
-- 实际测试数：Windows 55 passed；Ubuntu 53 passed；macOS 53 passed；三平台均无失败。差异来自 2 个 Windows 专用锁/目录联接测试在非 Windows 跳过（7 项崩溃测试在三平台 debug 构建均运行）。
-- 之后提交只新增第 7 项移动中止边界测试和文档；最新 master 的 CI 运行结果以 GitHub Actions 页面为准，本地 Windows 全量已通过 56 个测试。
-- 首次运行 `50100686273` 的 Windows/Ubuntu 成功，但 macOS 在排队后被取消，未作为通过证据；通过证据仅取成功完成的三平台运行。
+- **M0–M2 历史成功运行**：[CI #50104476882](https://github.com/sorbte/note/actions/runs/50104476882)，提交 `f38efaa`；Windows 55 passed / Ubuntu 53 / macOS 53，三平台全部 success。后续 `4e5ad6b`（新增第 7 项移动崩溃测试与文档）的运行 `50109498661` 也三平台全部 success：Windows 56 / Ubuntu 54 / macOS 54 passed。
+- **M3/M4 最终代码提交**：本次提交触发 GitHub Actions 三平台运行，实际 run ID、三平台结果与测试计数在验证完成后补记到本节（本地 Windows 已实测 237 项通过；未在本机验证 Linux/macOS 前不预填结果）。
+- 首次历史运行 `50100686273` 因 macOS 排队取消未作为通过证据；通过证据仅取成功完成的三平台运行。
 
 ### 6.2 DeepSeek Harness 真实 AI 客户端（stdio MCP）
 
@@ -113,4 +135,14 @@ note --vault "<VAULT_PATH>" mcp
 | `session-ad49ddf8-0d1c-4abb-b7fc-136d78bfc17c` | **未点名任何工具**，只问“记忆里…验证口令…只回复口令” | 仅 `mcp__note__note_search` | 模型自主先查知识库并只回复 `蓝鲸-4721`；证明 `instructions`/工具描述在真实 DSH 会话中被接收并触发先检索行为（单次会话证据，不是对所有提示的统计保证）。 |
 | `session-d22f543e-d62e-4db4-af4d-2ac6338d3236` | 要求完成新建→核实→信任→默认搜索→读取 | `mcp__note__note_create` → `mcp__note__note_verify` → `mcp__note__note_trust` → `mcp__note__note_search` → `mcp__note__note_read` | 模型逐步使用上一步返回的 revision；最终 `note id=01MA2E4DFVHTSED4QYZZ7TMH8N`、`revision=blake3:e050a56a56d4b1f69729d32414f29d9f9871f513b0bc913640d39c0ff37cd8fc`、默认搜索命中 1、`trust=trusted`、`verified_by=ai`、`freshness=fresh`。独立 CLI `note read` 核对正文为 `handwritten-walnut-6042 来自真实 DSH 会话的写入`、`trust=trusted`、`verified_by=ai`。 |
 
-限制：真实模型会话覆盖读路径、自主先检索和 create/verify/trust/search/read 写流程；`note_move`、`note_delete`、`note_lease` 的真实模型调用未单独执行（由 stdio 子进程自动化测试覆盖）。未测试 DSH Web/Desktop 交互界面配置持久化，也未测试 HTTP（M4）。MCP 客户端 SDK 的版本协商由 Harness 处理；本次未抓包记录协商出的协议版本。
+限制：真实模型会话覆盖 stdio 的读路径、自主先检索和 create/verify/trust/search/read 写流程；`note_move`、`note_delete`、`note_lease` 的真实模型调用未单独执行（由 stdio 子进程自动化覆盖）。**未测试真实 AI 客户端通过 HTTP 入口访问**（HTTP 仅真实 TCP/TLS 测试与独立 MCP 客户端测试覆盖）；未测试 DSH Web/Desktop 交互界面配置持久化。MCP 客户端 SDK 的版本协商由 Harness 处理；本次未抓包记录协商出的协议版本。这些真实会话执行于 M3/M4 提交之前，MCP 工具实现未变；M3/M4 后未重跑 DSH 真实会话。
+
+## 7. 仍未完成 / 未人工验证
+
+- **M5 性能与检索调优未开始**：本轮未引入性能基准、压力测试、检索质量评测；`note-desktop` 每次刷新/每帧嵌入读取等按功能优先实现，未做虚拟化、增量刷新、图谱布局优化或内存调优；M5 再做实测与优化。边界/故障恢复测试已完成于当前阶段，不推迟到 M5。
+- **桌面真实交互验收未做**：没有真实窗口鼠标键盘操作、屏幕截图/可访问性验收；原生托盘/菜单事件、关窗隐藏/重启恢复、`--hidden` 是否确实仅驻留托盘、系统浏览器打开均未人工验证（逻辑/编译/无头 egui 测试已做；`--help`、不存在 vault 错误路径与 `--hidden` 进程存活 5 秒的进程级冒烟已由 lead 在临时目录实际执行）。
+- **系统 Toast 与自启真实平台行为未验证**：`notify-rust` 与 `auto-launch` 的真实 OS 通知/注册表/LaunchAgent/XDG 项未在测试中触发；真实登录自启、托盘驻留后的定时巡检/通知与显式退出停止进程需后续人工/真实桌面环境验收。当前实现在无桌面/权限失败时 best-effort 记录错误，不崩溃。
+- **HTTP 真实客户端与正向远程绑定**：HTTP 未用 DeepSeek Harness 或其他真实 AI 客户端实测（仅真实 TCP/TLS 测试与 MCP 请求测试）；非 loopback 正向 TLS 监听不在本地测试范围（避免暴露网卡）；建议先在回环/受信网络使用，远程部署前按自身环境验证 TLS 证书/防火墙/反向代理。
+- **桌面编辑器功能边界**：见 §5.1（块级 WYSIWYG、图片/附件仅占位、嵌入限制、无 PDF、无全功能富文本/CommonMark 扩展、无真实窗口人工验收）。
+- **原 M0–M2 限制仍保留**：物理断电仅为调试注入模拟，不等同硬件断电；真实模型未单独调用 move/delete/lease；幂等日志不自动清理（仅 id/路径/revision/幂等键，无正文）；adopt 将旧文件全部文本保留为正文，不自动迁移旧 YAML；移动不移动附件/目录，入站链接改写跨多篇非事务；附件相对引用失效仅 doctor 报告，HTML `<img>` 等不检查；`trusted` 是质量/来源评审不是提示注入硬边界，删除“用户明确同意”是行为规则；MCP 不支持 `2026-07-28` 版本；租约双失败旧 token 暂可用需 `takeover`（已注入测试）。
+- **跨平台**：核心三平台 CI 已真实验证；M3/M4 的 Linux 原生库安装、编译与测试结果见 §6.1。Windows 专属锁/目录联接和 Unix 符号链接测试不会互相替代；大小写不敏感/Unicode 规范化等价尚无专项全量验证。真实桌面环境（显示器、托盘、通知守护进程、窗口管理器）行为未在三平台人工验收。

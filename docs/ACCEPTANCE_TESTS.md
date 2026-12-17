@@ -2,7 +2,7 @@
 
 > 口径来源：[ARCHITECTURE.md](ARCHITECTURE.md) §11.2、§12.1、§12.2。本文只做编号、阶段范围映射与清单展开，不新增或改变验收语义；有歧义时以架构原文为准。
 >
-> **当前状态（2026-12-18）：** 项目名 `note`；M0–M2 已实现。本地 Windows 自动化测试 56 个全部通过（含 7 项模拟掉电/故障注入，见 §3 与 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)）；GitHub Actions 三平台 CI 已真实通过（Windows 55 / Ubuntu 53 / macOS 53 passed，见状态文档 §6）；DeepSeek Harness 真实模型会话已验证 stdio MCP 读路径、自主先检索及 create→verify→trust→search→read 写流程（见状态文档 §6.2）。**边界/故障恢复测试属于当前 M1/M2 阶段，不推迟到 M5；M5 仅性能与检索调优。** M3 桌面应用、M4 HTTP/托盘/自启/巡检/通知与真实模型对 move/delete/lease 的单独调用仍未实施/验证；本文第 1、2 节保留 M0 规划期的建议名与清单快照，实际证据以 §3 与状态文档 §6 为准，不将本地 Windows 或 headless 结果作为 GUI/HTTP/物理断电的通过证据。
+> **当前状态（2026-12-18）：** 项目名 `note`；**M0–M4 已实现**。本地 Windows 自动化测试 **237 项**全部通过（核心 38、CLI 12、MCP 17、note-runtime 71、note-desktop 99；含原 7 项模拟掉电/故障注入、HTTP 11 项、运行时 71 项、桌面 99 项，详见 §3–§4 与 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)）。GitHub Actions 三平台历史成功运行 `50104476882`（M0–M2）与最终 M3/M4 提交记录见状态文档 §6.1；DeepSeek Harness 真实模型会话已验证 stdio MCP 读路径、自主先检索及 create→verify→trust→search→read 写流程（见状态文档 §6.2）。**边界/故障恢复测试属于当前 M1/M2 阶段，不推迟到 M5；M5 仅性能与检索调优，未开始。** M3 桌面应用、M4 HTTP/托盘/自启/巡检/通知已实现并通过自动化/无头 egui/真实 TCP-TLS 测试；**真实桌面窗口人工验收、原生托盘/系统通知/开机自启登录行为、HTTP 真实 AI 客户端实测与真实模型对 move/delete/lease 的单独调用仍未验证**。本文第 1、2 节保留 M0 规划期的建议名与清单快照，实际证据以 §3–§4 与状态文档 §6–§8 为准。
 >
 > 阶段：M1 = `note-core` + `note-cli`；M2 = `note-mcp` stdio、核心 MCP 工具与可选 `note_lease`；M3 = 纯 Rust 桌面应用；M4 = HTTP MCP、开机自启、后台巡检/通知等；M5 = 功能完成后的性能与检索质量调优。
 
@@ -32,8 +32,8 @@
 
 判定规则：
 
-- 每个 A 项只有在对应用例真实执行通过（或明确记录的人工验证）并附可复现命令、CI run 或记录后，才能标记通过。第 1、2 节是 M0 规划快照，其中“尚未运行”等文字只代表 M0 时点；本地执行结果（2026-12-18，Windows）、三平台 CI 与真实 AI 会话记录见 §3 与状态文档 §6；桌面 GUI（M3）、HTTP/托盘/自启/巡检（M4）与物理断电硬件测试仍未完成。
-- 跨阶段项按阶段分别判定：M3/M4 未完成前，不得用 M1/M2 的核心测试结果宣称整项 GUI/HTTP/托盘/自启验收已通过。
+- 每个 A 项只有在对应用例真实执行通过（或明确记录的人工验证）并附可复现命令、CI run 或记录后，才能标记通过。第 1、2 节是 M0 规划快照，其中“尚未运行/未实施”等文字只代表 M0 时点；实际执行结果（2026-12-18，Windows 237 项自动化测试）见 §3–§4 与状态文档 §6–§7；真实桌面人工验收、系统通知/自启/托盘真实平台行为、HTTP 真实 AI 客户端与物理断电硬件测试仍未完成。
+- 跨阶段项按阶段分别判定：M3/M4 的自动化/无头/逻辑测试不等同于整项 GUI/托盘/自启/通知人工验收；在状态文档 §7 的未人工验证项真正执行前，不宣称整项已人工验收。
 - 三平台兼容只依据 A11 的三平台真实 CI 通过记录；仅本地通过、仅交叉编译或仅 Windows 通过均不作此声明。
 
 ## 2. M0 / M1 / M2 具体验收清单
@@ -91,7 +91,7 @@
 
 ## 3. 实施后的实际自动化映射与本地结果
 
-执行环境：本地 Windows（`rustc`/`cargo` 1.100.1），2026-12-18；命令结果：`cargo fmt --all -- --check` 通过、`cargo clippy --workspace --all-targets -- -D warnings` 通过、`cargo test --workspace --all-targets` 通过（56 个测试，0 失败；核心 38、MCP 协议 6、CLI/MCP 端到端 5、崩溃/故障注入 7；含 2 个 `cfg(windows)` 专项，非 Windows 平台可运行计数为 54；7 项崩溃测试仅 `debug_assertions` 构建包含）。GitHub Actions 三平台真实 CI run `50104476882`（提交 `f38efaa`，包含前 6 项崩溃测试时）Windows 55 / Ubuntu 53 / macOS 53 passed；随后新增第 7 项移动中止边界测试与文档，最终提交运行记录见 GitHub Actions。完整测试清单与已知限制见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。
+执行环境：本地 Windows（`rustc`/`cargo` 1.100.1），2026-12-18；命令结果：`cargo fmt --all -- --check` 通过、`cargo clippy --workspace --all-targets -- -D warnings` 通过、`cargo test --workspace --all-targets` 通过（**M0–M4 共 237 个测试，0 失败**：note-core 38、note-cli 12（CLI/MCP 5 + 崩溃/故障注入 7）、note-mcp 17（协议 6 + HTTP 11）、note-runtime 71、note-desktop 99（单元 78 + 桌面逻辑/集成 6 + 无窗口 egui 渲染 1 + 审查修复回归 14）；原 M0–M2 部分含 2 个 `cfg(windows)` 专项与 7 项 `debug_assertions` 崩溃测试）。GitHub Actions 历史成功运行 `50104476882`（`f38efaa`；Windows 55 / Ubuntu 53 / macOS 53）与 `50109498661`（`4e5ad6b`；56/54/54）；M3/M4 最终代码运行记录见状态文档 §6.1。下表的 M0–M2 自动化行是该阶段历史记录；M3/M4 实际自动化/无头/边界补充见 §4。
 
 | 验收项 | 实际自动化用例位置 | 2026-12-18 本地结果与未完成边界 |
 |---|---|---|
@@ -112,3 +112,22 @@
 | A15 | `crates/note-core/tests/links_graph.rs`、`crates/note-core/tests/markdown_and_model.rs` | 仅核心底层通过：四类链接/块 ID/反向链接/图谱/嵌入环均从 Markdown 构建，frontmatter 未知字段/CRLF 保留，图谱目标变化后重建。WYSIWYG 编辑器/桌面 GUI 未实施（M3）。 |
 | A16 | 未接入性能基准/压力测试/检索质量评测 | 范围符合：本轮功能测试未设延迟、吞吐、召回率门槛；M5 仅做性能/检索质量优化；边界/故障恢复测试已在本阶段以 `crash_recovery.rs` 完成，不属 M5。不做无证据的性能/泄漏保证。 |
 | A17 | 无（属 M4） | 未实施：开机自启、托盘、后台巡检、定时通知与点击跳转。 |
+
+## 4. M3/M4 实施后的实际自动化映射（2026-12-18）
+
+> 本节覆盖上表 §3 中 M3/M4 尚未实施时的历史状态：M3/M4 已实现并完成本地自动化/无头/真实 TCP-TLS 测试（本地 Windows 共 237 项通过）。**无头 egui 渲染、逻辑/集成与真实 TCP/TLS 测试不等同于真实桌面窗口、托盘、系统 Toast 或登录自启的人工验收**；未人工验证项在 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §7 明确列出。三平台最终 CI 记录见状态文档 §6.1。
+
+| 验收项 | M3/M4 实际自动化/集成测试位置 | 已验证结论与未验证边界 |
+|---|---|---|
+| A03 | `crates/note-desktop/tests/desktop_logic.rs::session_metadata_verify_trust_lease_move_delete_with_real_vault`、`session_conflict_external_change_and_copy_flows`；`tests/headless_ui.rs` | 人工核实/信任评审记 `human`、AI 来源独立展示；GUI 保存元数据/正文后 core 的搜索/信任规则生效；外部修改/保存冲突走重新加载/差异/保留副本/取消，不覆盖磁盘。未做真实窗口点击验收。 |
+| A07 | `crates/note-runtime/src/lib.rs::is_background_required` 及 `tests/settings_runtime.rs`、`tests/patrol_flow.rs`；`crates/note-desktop/src/app.rs`/`tray.rs`/`main.rs`、`tests/headless_ui.rs` | 全部后台能力关闭→关窗退出的判定；HTTP/巡检/自启/托盘驻留任一开启→后台驻留；显式退出调 `shutdown` 停止 HTTP/巡检/监听（真实端口释放在 runtime `http_hosting` 测试验证）；`--hidden` 解析与隐藏启动路径、托盘失败回退显示逻辑有测试。真实托盘菜单点击、隐藏/关闭窗口的实际 OS 事件、真实进程退出未人工验收；stdio stdout 纯净由原测试验证。 |
+| A04/A15 | `crates/note-desktop/tests/desktop_logic.rs::editor_blocks_preserve_untouched_source_raw_html_and_roundtrip_modes`、`raw_html_and_remote_images_are_literal_and_external_links_are_validated`、`list_search_review_and_graph_respect_trust_scope_and_preferences`；`tests/headless_ui.rs`；`crates/note-core/tests/{links_graph,markdown_and_model}.rs` | 顶层块解析/未编辑块逐字节原样/未知缩进块与 raw HTML 保留不执行、任务勾选、表格对齐列重建、行内格式/链接/wikilink/块 ID/源码⇄块往返；反向链接、全库/邻域图谱布局与过滤、偏好存 UiSettings、嵌入环/缺失诊断；无窗口 egui 约 500 帧级驱动真实 `render_ui` 全视图。编辑器是块级 WYSIWYG（编辑态行内源文本可见），图片/附件占位不加载，无原位逐字符富文本/PDF；真实窗口人工验收未做。 |
+| A09 | `crates/note-mcp/tests/http_transport.rs`（401、只读/写、TLS、非 loopback 拒绝、错误状态码）；`crates/note-runtime/tests/http_hosting.rs`；`crates/note-desktop/tests/desktop_logic.rs::raw_html_and_remote_images_are_literal_and_external_links_are_validated`；`tests/headless_ui.rs` | 纯 Rust GUI 无 WebView；原始 HTML 仅字面显示不执行；图片占位不加载；外链仅 `http/https` 点击后调用浏览器（真实打开未验收）；HTTP 默认关闭、Bearer 必需、默认只读、写显式开启、非 loopback 无 TLS 拒绝且不监听、PEM TLS 自签握手通过；路径越界由原 core/MCP 测试覆盖。 |
+| A14 | `crates/note-mcp/tests/http_transport.rs`；`crates/note-runtime/tests/http_hosting.rs`；`crates/note-runtime/tests/settings_runtime.rs`；`crates/note-desktop/tests/desktop_logic.rs::settings_http_stdio_patrol_notifications_and_export_with_runtime`；`tests/headless_ui.rs` | stdio 与 HTTP 默认关闭、可同时连接同一 vault、HTTP 默认只读并可显式写开启、令牌生成/轮换/旧令牌 401、HTTP 启停/端口释放、失败回滚旧设置/旧服务；stdio 设置页与 vault `.note/config.toml` 模式保留；HTTP 真实 AI 客户端实测未做；非 loopback 正向 TLS 实际监听测试未做。 |
+| A17 | `crates/note-runtime/src/{patrol,notifier,autostart}.rs`、`tests/patrol_flow.rs`；`crates/note-desktop/src/{app,tray,runtime_glue}.rs`、`tests/headless_ui.rs` | 巡检只读（vault 字节不变）、按范围归组、立即运行、Scheduled/Daily/Interval 墙钟、错过多轮补跑一次、key 去重/恢复重报、暂停仅抑制系统通知、系统通知默认仅摘要/数量（include_titles 才带标题，最多 5 条）、fake notifier、失败不阻断、最近运行/应用内通知持久化；自启适配与 `--hidden` 参数、托盘切换暂停/继续/HTTP状态/退出的代码路径及无头 UI。真实 Toast、真实自启动注册/取消与登录后隐藏启动、托盘点击/系统通知点击跳转未人工验收；系统通知点击未接后端，应用内通知点击跳转由无头测试覆盖。 |
+| A08/A12/A13 | 原 §3 行 + `note-cli/tests/crash_recovery.rs` 7 项 | 原并发/幂等/移动/删除/租约/掉电模拟结论仍成立；桌面人工保存/接管/移动/删除逻辑在 `desktop_logic` 真实临时 vault 集成测试覆盖，但真实窗口人工操作未验收。 |
+| A11 | `.github/workflows/ci.yml`、状态文档 §6.1 | M0–M2 历史 run `50104476882`（55/53/53）与 `50109498661`（56/54/54）三平台全成功；M3/M4 最终提交运行记录由状态文档 §6.1 实填三平台结果与计数（含 Ubuntu GUI 原生库安装）。 |
+
+**独立审查后的回归补充（2026-12-18）**：审查发现的关窗/退出/重载未保存保护、冲突“保留我的副本”丢元数据、编辑后代码围栏损坏 Markdown、删除幂等键复用、原笔记重载失败如实报告、托盘不可用仍隐藏、跨日派生状态不刷新、后台设置保存失败丢草稿均已修复；`note-desktop/tests/review_fixes.rs` 新增 14 项回归（总测试数升至 237），`headless_ui` 断言刷新走后台 worker。列表/全文搜索/体检/图谱/反向链接/重建索引已移入后台 `RefreshWorker`；**手动“立即运行巡检”仍同步调用 runtime 的阻塞 API**（完成后刷新走 worker），可能短暂阻塞 UI，是未完成的后台化项，不宣称全部刷新已异步。原生托盘运行期被 OS 静默移除时没有 API 可感知，属保留边界。详见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §5.4。
+
+**M3/M4 验收诚实结论**：功能已实现、自动化/无头 egui/真实 TCP-TLS 测试通过；在真实桌面窗口中的人工可用性、原生托盘/菜单、真实系统通知、真实开机自启登录行为、HTTP 真实 AI 客户端接入、PDF/附件图片等未完成或不在此阶段范围；不将无头测试作为上述人工验收的替代，也不宣称已具备生产级桌面完整度。

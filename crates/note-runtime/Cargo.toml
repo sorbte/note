@@ -1,0 +1,24 @@
+[package]
+name = "note-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Local settings, HTTP host, watcher, autostart, patrol and notification services for note-desktop"
+
+[dependencies]
+auto-launch.workspace = true
+chrono.workspace = true
+directories.workspace = true
+note-core = { path = "../note-core" }
+note-mcp = { path = "../note-mcp" }
+notify.workspace = true
+notify-rust.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+ulid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

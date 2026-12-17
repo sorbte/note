@@ -1,10 +1,10 @@
-# MCP stdio 客户端接入与规则模板
+# MCP 客户端接入（stdio 与桌面托管 HTTP）与规则模板
 
-> 适用范围：M2（stdio MCP）。HTTP MCP、桌面设置页与托盘由后续 M3/M4 实现，当前不存在 HTTP 端点。契约来源：[ARCHITECTURE.md](ARCHITECTURE.md) §7、§12.2。
+> 适用范围：M2 stdio MCP 与 M4 桌面托管 HTTP MCP、桌面设置页。契约来源：[ARCHITECTURE.md](ARCHITECTURE.md) §7、§12.2；实现状态、测试与未人工验证项见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)。
 
 ## 1. 手动开启 stdio
 
-stdio 与 HTTP 两个入口都默认关闭。当前版本没有桌面设置页，使用等价的配置命令手动开启（写入 vault 的 `.note/config.toml`，不涉及令牌）：
+stdio 与 HTTP 两个入口都默认关闭。stdio 可在桌面设置页“MCP”中开启，也可用等价的配置命令手动开启（写入 vault 的 `.note/config.toml`，不涉及令牌）：
 
 ```powershell
 note --vault "<ABSOLUTE_VAULT_PATH>" config set-stdio --enabled true --mode read-write
@@ -40,6 +40,35 @@ note --vault "<ABSOLUTE_VAULT_PATH>" config set-stdio --enabled true --mode read
 - 支持的环境变量：`NOTE_VAULT`、`NOTE_CACHE_DIR`（`--vault`/`--cache-dir` 仍优先）。
 - 这是本地 stdio 入口：AI 客户端按会话拉起 `note mcp`，**不需要桌面应用或后台服务运行**；stdin EOF 时进程退出。stdout 只承载行分隔 JSON-RPC 2.0，诊断日志只写 stderr。
 - 支持的 MCP 协议版本：`2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`；对未知/更新版本在 `initialize` 中回报 `2025-11-25`。暂不宣称支持 `2026-07-28`。
+
+## 2A. 桌面托管的 HTTP MCP（M4）
+
+HTTP 入口没有独立的 `note mcp --http` 前台命令，由桌面应用 `note-desktop` 托管：
+
+1. 启动 `note-desktop --vault "<VAULT_PATH>"`，打开 **设置 → MCP → HTTP**。
+2. 默认关闭、默认只读。打开前生成/复制访问令牌；填写监听地址（默认 `127.0.0.1`）与端口（默认 `8790`）。只有确实需要远程写入时才显式打开写权限。
+3. 打开 HTTP 开关并保存。设置页/托盘/状态栏显示运行中或错误；应用关闭窗口时，只要 HTTP 仍开启（或巡检/自启/托盘驻留开启）就隐藏到托盘继续运行；**显式退出或关闭 HTTP 才停止服务**。所有后台能力关闭时关窗退出应用。
+4. 客户端向 `http://127.0.0.1:8790/mcp` 发送 MCP Streamable HTTP `POST`，带：
+
+```http
+Authorization: Bearer <TOKEN>
+Content-Type: application/json
+Accept: application/json
+```
+
+最小连通性检查（占位 `<TOKEN>`；工具调用时把 `tools/list` 换成 `tools/call`）：
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
+```
+
+成功返回 `200 application/json` 的 JSON-RPC 响应；通知/响应返回 `202` 空体。客户端配置字段名因客户端而异：在支持远程 HTTP MCP 的客户端中填 URL `http://127.0.0.1:8790/mcp`，并在自定义请求头中设置 `Authorization: Bearer <TOKEN>`。令牌通过桌面设置页生成、查看/复制/轮换；令牌保存在**本机桌面配置目录**的 `desktop-settings.toml`（不写入 vault、不随 vault 同步；明文文件，Unix 0600，Windows 依赖用户目录 ACL），请保护该目录。不要把令牌发到聊天/仓库/截图。
+
+**远程/局域网**：默认只绑定 loopback。若要监听非 loopback 地址，必须在设置中提供 PEM 证书链与私钥路径以启用 HTTPS（`rustls`），或在你明确控制的可信 TLS 反向代理后打开“允许非 loopback 无 TLS（可信代理确认）”并在代理层终止 TLS。仅把地址改成 `0.0.0.0` 而不配置 TLS 或该显式确认会被拒绝（不监听）。TLS 证书/私钥文件读取或解析失败会在启动前报错并保留旧状态。当前 HTTP 传输仅用 Bearer 令牌，不提供多用户/CORS 登录/公网身份网关；公开网络部署需自行加受信反向代理与访问控制。
+
+**传输范围**：当前为 stateless Streamable HTTP 子集——单端点 `POST /mcp`，复用与 stdio 相同的工具/权限/锁语义；不签发 `Mcp-Session-Id`、不提供 GET SSE 服务器主动流、不支持 DELETE 会话终止（GET/DELETE 返回 405）；工具请求/响应均为 JSON（不升级 SSE）。请求体上限 2 MiB。未授权请求返回 401（带 `WWW-Authenticate: Bearer`），错误响应与日志均不泄露令牌；轮换令牌后旧令牌立即失效。HTTP 与 stdio 可同时连接同一 vault，写入按 revision/租约/锁协调。切换 vault 需退出应用后以新 `--vault` 重启（无应用内切换 UI）。
+
+**验证边界**：HTTP 通过真实 TCP/TLS 自动化测试（note-mcp 11 项与 note-runtime 托管 4 项）验证，包括 401、默认只读、写开启、revision 冲突、错误状态码、轮换令牌、TLS 自签证书握手、非 loopback 无 TLS 拒绝、端口释放与回滚；**尚未用真实 AI 客户端通过 HTTP 实测**，非 loopback 正向 TLS 监听未在测试中实际暴露网卡。stdio 的 DeepSeek Harness 真实会话证据见 §5 与状态文档 §6.2。
 
 ## 3. 给 AI 客户端的规则模板
 
@@ -81,4 +110,4 @@ Server 的 `initialize.instructions` 与各工具描述已经包含 [ARCHITECTUR
 - 规则遵循：在**没有点名任何工具**的提问“记忆里我们之前把真实 Harness MCP 验证口令记成什么了？只回复口令本身…”中，模型自主先调用了 `mcp__note__note_search` 并正确回答。证据是本次真实会话的工具调用序列（详见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §6）。
 - 写路径：另一真实会话完成 `mcp__note__note_create` → `mcp__note__note_verify` → `mcp__note__note_trust` → 默认 `mcp__note__note_search` → `mcp__note__note_read`；模型逐步使用返回的新 revision，最终独立 CLI 读取确认 `trust=trusted`、`verified_by=ai`、`freshness=fresh`。
 
-未在真实 AI 会话中验证：`note_move`、`note_delete`、`note_lease` 的真实模型调用（由 stdio 子进程自动化测试覆盖，不冒充实测）；HTTP MCP 与桌面设置页未实现（M3/M4）。真实客户端证据是 Harness 的 headless 运行，不代表其他客户端的行为；三平台兼容以 GitHub Actions 三平台结果为准。
+未在真实 AI 会话中验证：`note_move`、`note_delete`、`note_lease` 的真实模型调用（由 stdio 子进程自动化测试覆盖，不冒充实测）；HTTP 入口尚未用真实 AI 客户端实测（仅有真实 TCP/TLS 自动化与 MCP 协议请求测试）；桌面设置页的 HTTP/TLS 配置映射由运行时/无头 UI 测试覆盖，但真实桌面交互验收未做。真实客户端证据是 Harness 的 headless stdio 运行，不代表其他客户端的行为；三平台兼容与测试计数以 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §6.1 的实际 CI 记录为准。

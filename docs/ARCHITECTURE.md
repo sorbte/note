@@ -523,6 +523,8 @@ MCP 有 **stdio** 与 **Streamable HTTP** 两个入口。**两者默认都关闭
 
 **协作范围**：只协调**同一台机器、同一个物理 vault** 上的桌面应用、stdio MCP、CLI 进程；不承诺多设备同时写、跨机锁或自动合并。复制/搬移 vault 造成的重复 ID、冲突副本只检测并提示，不等于同步冲突已解决。
 
+**M4 实施说明（2026-12-18）**：HTTP 已在 `note-mcp::http` 落地为无状态 Streamable HTTP 子集：单端点 `POST /mcp`，请求返回 JSON，通知/响应返回 `202`；不签发 `Mcp-Session-Id`、不提供 GET SSE 服务器主动流或 DELETE 会话终止（GET/DELETE 返回 `405 + Allow: POST`），请求体上限 2 MiB。Bearer token 必需且常量时间比较；默认只读、写权限另行显式开启；默认绑定回环，非 loopback 需 PEM TLS 或显式 `allow_remote_without_tls=true`（可信 TLS 反向代理后）；实际正向非 loopback 监听未在自动化测试中暴露网卡。桌面设置/运行时由内部 crate `note-runtime` 提供，详见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §5。
+
 ### 7.2 工具清单
 
 | 工具 | 作用 | 主要输入 | 行为与返回 |
@@ -618,6 +620,8 @@ MCP Server 的 `instructions` 和工具描述应包含以下规则；若客户�
 - **系统托盘与通知中心**：托盘图标/菜单显示运行状态，支持打开窗口、暂停/继续通知、退出；应用内通知中心列出巡检摘要与未读项，点击可跳到对应列表（待复核、断链、索引异常等）。系统通知默认只显示摘要/数量，是否显示笔记标题由用户配置，避免锁屏泄露敏感内容。
 - **分享**：原始 Markdown 文件本身即可分享；GUI 预览页展示带时效、信任状态和核实者类型的阅读视图。单篇 HTML/PDF 导出可作为后续增强。
 
+**M3 实施说明（2026-12-18）**：`note-desktop` 已实现 `eframe`/`egui 0.38.1` 原生应用、三栏视图、反向链接、全库/邻域图谱与块引用嵌入。默认 WYSIWYG 为**块级** MVP：未编辑顶层块逐字节保留，仅被编辑的块重序列化；点击块进入编辑态时行内 Markdown 源文本可见（非原位富文本光标编辑），非编辑态按样式自绘；原始 HTML/未知块按源文本显示/编辑、不执行；图片/附件只占位不加载；嵌入支持笔记/块/标题，不支持媒体；仅 HTML 导出（写入 `<vault>/exports/<净化标题>.html`，PDF 未实现）；系统通知点击跳转未接入，应用内通知可跳转；真实窗口/原生托盘/自启/系统 Toast 未人工验收。实际验证与已知边界见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §3/§5/§7。架构中其余要求仍是目标口径，实施偏差以状态文档明确列出的边界为准。
+
 ### 8.3 编辑、冲突与索引刷新
 
 1. 桌面应用打开笔记时取得源内容、解析后的编辑模型、块 ID/链接信息和 `revision`。
@@ -677,6 +681,17 @@ docs/
   ARCHITECTURE.md
 ```
 
+**实际落地结构（2026-12-18）**：M1–M2 的 `note-core` 实现按模块平铺在 `crates/note-core/src/`（`markdown.rs`、`store.rs`、`platform.rs`、`index.rs`、`search.rs`、`links.rs` 等），`doctor`/`links_store`/`service` 等已拆分；M3/M4 新增：
+
+```text
+crates/
+  note-mcp/src/http.rs       # M4 桌面托管的 stateless Streamable HTTP 子集（与 stdio 共用 server/tools）
+  note-runtime/src/          # 内部 crate：settings、http_host、patrol、notifier、autostart、watcher、export、lib facade
+  note-desktop/src/          # eframe 原生 UI：markdown_blocks/editor/embed/session/browse/graph/runtime_glue/tray/app/ui_*
+```
+
+`note-runtime` 是为无窗口测试与 UI/后台解耦而拆出的实现 crate，不改变本文的产品边界或进程模型；`note-desktop` 是唯一 GUI 二进制。
+
 ### 9.3 候选依赖（实施时锁定版本）
 
 截至 2026-12-17 查询 crates.io 的候选（版本会变，以实施时锁定并测试为准）。M0–M2 的实际选择见 [M0_DECISIONS.md](M0_DECISIONS.md)：已锁定 Tantivy 0.27.0、`tantivy-jieba` 0.21.0 等；stdio MCP 由 `note-mcp` 直接实现 JSON-RPC 2.0，M0–M2 不引入 `rmcp`，下表中的 MCP/GUI/HTTP 候选留待后续阶段或 M4 重新评估。
@@ -686,12 +701,12 @@ docs/
 | 全文检索 | `tantivy` 0.27.x | 锁定小版本并做升级回归。 |
 | 中文分词 | `tantivy-jieba` 0.21.x（配合 `tantivy` 0.27.x） | 暂时固定使用 `tantivy-jieba`；两者依赖的 `tantivy-tokenizer-api` 0.7 已对齐，锁定版本并做升级回归。 |
 | MCP SDK | `rmcp` 3.x | 确认 stdio 与 Streamable HTTP 特性满足要求；stdio 给 `note` CLI，HTTP 路由嵌入桌面应用。 |
-| 桌面 GUI | `eframe`/`egui` 0.38.x（纯 Rust 原生窗口与自绘控件） | 无 WebView/JS；编辑器/图谱/反链/通知中心自研；三平台真实 UI 测试。 |
-| 系统托盘/菜单 | `tray-icon` 0.28.x、`muda` 0.22.x | 托盘/菜单由用户开启的后台能力或 HTTP 使用；显式退出清理。 |
-| 开机自启 | `auto-launch` 0.6.x（或平台适配层直接实现） | Windows/macOS/Linux 注册与取消；仅用户显式开启。 |
-| 系统通知 | 平台适配层：Linux/macOS 可用 `notify-rust` 4.19.x；Windows 用系统 Toast 的 Rust 绑定；应用内通知中心兜底 | 默认只显示摘要/数量，避免锁屏泄露；权限需用户授予。 |
-| 桌面内嵌 HTTP MCP | `axum` 0.8 + `tower-http`（或与 `rmcp` 集成） | 默认关闭、默认只读、必须 bearer token；远程/TLS 显式配置。 |
-| 编辑器/图谱 | 自研 Rust 组件（egui 自绘；源码高亮可用 `syntect` 5.3.x 等底层库） | 必须做 Markdown 往返与未知语法保留测试；图谱只是派生视图。 |
+| 桌面 GUI | **已锁定** `eframe`/`egui` 0.38.1（glow 后端，纯 Rust 原生窗口与自绘控件）；需 Rust 1.95+ | 无 WebView/JS；编辑器/图谱/反链/通知中心自研；已实现块级 WYSIWYG+源码、反向链接、图谱、评审/冲突/租约/设置/通知/导出；无窗口 egui 渲染测试通过，真实窗口人工验收未做。 |
+| 系统托盘/菜单 | **已锁定** `tray-icon` 0.28.0、`muda` 0.22.3 | 自绘 RGBA 图标与菜单（打开窗口、HTTP/巡检状态、暂停/续通知、退出）；Linux 默认使用 GTK3 AppIndicator，CI 安装原生库；真实托盘交互未人工验收。 |
+| 开机自启 | **已锁定** `auto-launch` 0.6.1（对应当前可执行文件 + `--hidden`） | Windows/macOS/Linux 注册与取消；仅用户显式开启；测试仅验证抽象/纯逻辑，不污染真实登录项，真实注册/登录行为未人工验收。 |
+| 系统通知 | **已锁定** `notify-rust` 4.19.0 best-effort + 应用内通知中心兜底 | 默认仅摘要/数量，可选带标题；失败记录不阻断；真实 Toast 未人工验收；通知点击跳转未接入系统后端。 |
+| 桌面内嵌 HTTP MCP | **已锁定** `axum` 0.8.9 + `axum-server` 0.9.2（`tls-rustls-ring`）+ `tokio` 1.54.2 + `rustls` 0.23；不引入 `rmcp`/`tower-http` | stateless Streamable HTTP 子集：仅 `POST /mcp` JSON；Bearer 必需、默认只读、默认 loopback、可选 PEM TLS；GET SSE/会话未实现，请求体上限 2 MiB；真实 TCP/TLS 测试通过。 |
+| 编辑器/图谱 | 自研 Rust 组件（egui 自绘；`markdown_blocks.rs` 自研顶层块解析/序列化，未引入 `pulldown-cmark`/`syntect`） | 顶层块原始片段保留、未知语法/HTML 不执行；块级 WYSIWYG 不是逐字符富文本；图谱只是派生视图。 |
 | YAML/TOML | `serde_yaml_ng` 或 `saphyr`；`toml` | frontmatter 解析需保留未知字段；正文不走 YAML 序列化。 |
 | Markdown 解析 | `pulldown-cmark` 或 `comrak`，加上自定义的 wikilink/块 ID/块引用/嵌入解析 | 用于提取纯文本、代码块、链接、块 ID、标题锚点；不把渲染结果写回文件。 |
 | CLI/配置 | `clap`、`serde`、`serde_json` | — |
@@ -782,8 +797,8 @@ docs/
 | M0 | 冻结本文档；搭建 GitHub Actions 三平台 CI 骨架；准备功能验收用例（不提前做性能/检索评测调优） | 口径无阻塞；CI 能跑基础检查；功能验收用例就绪 |
 | M1 | `note-core`：Markdown 读写、frontmatter、revision、锁、时效性、信任评审与摘要失效、链接/块引用解析、反向链接/图谱、直接删除、重命名/移动、平台适配层、Tantivy 索引/对账/重建、CLI、doctor | 第 11.2 节的 2/4/5/8（并发/索引部分）/12/13 项通过；功能验收通过 |
 | M2 | MCP stdio：核心工具（search/read/create/update/verify/trust/move/delete）+ 可选任务租约 `note_lease`、stdio 默认关闭/手动开启、instructions、错误模型、客户端配置样例 | 第 11.2 节第 1/8（租约）/10/12/13 项通过；真实新会话验证“先查知识库” |
-| M3 | 纯 Rust 桌面应用（egui/eframe）：列表/搜索、自研 WYSIWYG + 源码模式、反向链接、完整图谱、块引用/嵌入、元数据与核实、信任评审、待复核/未信任视图、重命名/移动提示、直接删除、租约提示与接管、监听刷新、冲突提示、设置页与托盘 | 第 11.2 节第 3/9/15 项通过；人工可用 |
-| M4 | 桌面内嵌 HTTP MCP（默认关闭/默认只读/令牌/TLS 配置、托盘后台托管）、开机自启、定时通知与后台巡检、HTML 导出/分享增强 | 第 11.2 节第 7/14/17 项通过；功能开发收尾，不含回收站/软删除、清理辅助/内容治理或内置版本历史 |
+| M3 | 纯 Rust 桌面应用（egui/eframe）：列表/搜索、自研 WYSIWYG + 源码模式、反向链接、完整图谱、块引用/嵌入、元数据与核实、信任评审、待复核/未信任视图、重命名/移动提示、直接删除、租约提示与接管、监听刷新、冲突提示、设置页与托盘 | **已实现（2026-12-18）**：`note-desktop` 纯 Rust 原生应用、`note-runtime` 后台服务；237 项本地自动化/无头 egui 测试通过，三平台 CI 记录见状态文档 §6.1；真实窗口/托盘人工验收与块级 WYSIWYG 等边界见状态文档 §5/§7，未做真人交互式验收前不宣称人工可用已验收 |
+| M4 | 桌面内嵌 HTTP MCP（默认关闭/默认只读/令牌/TLS 配置、托盘后台托管）、开机自启、定时通知与后台巡检、HTML 导出/分享增强 | **已实现（2026-12-18）**：HTTP 传输、令牌/只读/TLS/非 loopback 保护、`note-runtime` 设置/监听/巡检/通知/自启适配/HTML 导出、托盘集成；自动化和无头测试通过，三平台 CI 记录见状态文档 §6.1；真实系统通知/自启/托盘人工验收与 HTTP 真实 AI 客户端实测未做（见状态文档 §7）；功能开发收尾，不含回收站/软删除、清理辅助/内容治理或内置版本历史 |
 | M5 | 性能调优（在功能开发完成后进行）：用实际使用中积累的笔记与查询做基准/检索评测；优化索引、`tantivy-jieba`/代码 analyzer、字段权重、查询、对账与桌面内存；三平台回归 | 性能/资源目标届时按实际规模确定；调优不改变功能语义与真源模型。**边界/故障恢复（含模拟掉电）属于当前 M1/M2 功能验收，不推迟到 M5** |
 
 M1 + M2 已能实现“AI 按需写入、自主核实/评审、移动、直接删除和跨会话取用”；M3 提供纯 Rust 桌面编辑、反向链接/图谱与块引用；M4 提供手动开启的远程 HTTP MCP、开机自启、定时通知与后台巡检；M5 在功能完成后统一做性能与检索质量调优。stdio 模式不依赖桌面应用运行，HTTP 模式由桌面应用在开启后托管。

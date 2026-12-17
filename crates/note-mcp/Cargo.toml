@@ -10,6 +10,12 @@ note-core = { path = "../note-core" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+axum.workspace = true
+axum-server = { workspace = true, features = ["tls-rustls-ring"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+rcgen.workspace = true
+rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { workspace = true, default-features = false, features = ["rustls-no-provider"] }

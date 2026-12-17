@@ -65,8 +65,17 @@
 - 所有业务时间均来自注入的 `Clock`：`created_at`/`updated_at`、`verified_at`（日期）、`trust_reviewed_at`、`review_after` 计算、时效状态判定、租约获取/续期/过期；vault 时区下的 `today` 由该 UTC 时刻经 `jiff` 的固定 IANA 时区转换得到。业务代码不直接调用 `SystemTime::now` 或本地时区函数。
 - 测试必须覆盖 §5.2 边界（`review_after` 当天起待复核，`expires_at` 当天仍有效、次日过期）、跨日/跨时区切换，以及租约 TTL 到期、过期后旧 token `LEASE_LOST`；这些测试无需后台任务参与。
 
+### 2.5 M3/M4 实施选择（2026-12-18 补充）
+
+- **GUI 与运行时拆分**：`note-desktop` 用 `eframe`/`egui 0.38.1`（glow 后端，无 WebView）实现纯 Rust 原生 UI；`tray-icon 0.28.0` + `muda 0.22.3` 自绘托盘/菜单；`notify 9.0.0` 文件监听；`notify-rust 4.19.0` 系统通知（best-effort）；`auto-launch 0.6.1` 自启适配；`webbrowser 1.2.8` 仅用于用户点击 `http/https` 外链。为避免 UI 与后台逻辑耦合、便于无窗口测试，新增内部 crate `note-runtime` 承载本机设置、HTTP 托管、监听、巡检、通知、自启与 HTML 导出；`note-desktop` 只含 UI/会话状态/托盘/入口。该拆分不改变架构 §8 的产品边界。因 eframe 的 MSRV，workspace `rust-version` 提升为 1.95（本地验证 1.100.1）。
+- **HTTP 传输**：继续不引入 `rmcp`；在 `note-mcp::http` 用 `axum 0.8.9` + `axum-server 0.9.2`（`tls-rustls-ring`）+ `tokio 1.54.2` 实现**无状态 Streamable HTTP 子集**：`POST /mcp` 请求返回 JSON、通知/响应 202，不签发会话 ID、不提供 GET SSE/DELETE 会话（405+Allow: POST）。必须 Bearer token（常量时间比较、Debug 脱敏、错误不泄露）；默认由调用方传只读模式，写权限需桌面显式开启；默认回环绑定、支持 PEM TLS，非 loopback 无 TLS 且未显式声明可信代理则拒绝启动且不监听；请求体上限 2 MiB。这满足单用户桌面托管的主要交互；SSE 推送/会话恢复/多用户/CORS 登录不在 M4 范围，已在状态文档列为边界。
+- **桌面本机设置与令牌**：存于操作系统用户配置目录的 `desktop-settings.toml` 与 `patrol-state.json`（`--config-dir` 隔离），不写入 vault `.note/config.toml`；原子写且保留未知字段。Bearer 令牌以本机配置文件明文保存（Unix 0600，Windows 依赖用户目录 ACL），不是系统密钥链；不要提交/同步该目录。stdio 开关仍保存在 vault `.note/config.toml`（桌面设置页通过 core `set_stdio_config` 写入）。
+- **巡检与通知**：`note-runtime` 复用 `doctor::run_doctor` 与派生时效/信任结果，只读、不写 Markdown、不调用 AI；按本机时区墙钟支持每日/间隔调度，错过多轮最多补跑一次；finding 按稳定 key 去重，恢复后移除以便未来重现再通知；系统通知仅在出现新 finding 时发一条摘要，`include_titles_in_notifications` 才带最多 5 个标题；暂停只抑制系统通知；失败记录且不阻断应用内通知。真实 Toast/自启注册/托盘交互未在自动化中触发，留作人工验收边界。
+- **WYSIWYG 边界**：M3 的默认编辑器是**块级** WYSIWYG：维护顶层块原始片段，未编辑块逐字节保留，仅编辑块重序列化；点击块进入编辑态时行内 Markdown 源文本可见，非编辑态按样式自绘；原始 HTML/未知缩进块仅按源文本显示/编辑，不执行；图片/附件仅占位，不加载；嵌入支持笔记/块/标题。架构 §8.2 要求的只读嵌入、链接/块/环诊断与源码模式已实现；逐字符原位富文本编辑、媒体嵌入、PDF 导出为后续增强（HTML 导出已实现），在状态文档明确列为已知边界。
+- **测试分层**：新 crate 均有无窗口自动化测试；`note-desktop` 另有 `egui::Context::run_ui` 无窗口渲染全部视图/模式的 headless 测试，以及真实临时 vault/`note-runtime` 的集成测试。无窗口/逻辑测试不冒充实机窗口、原生托盘、系统通知或登录自启验收；这些项目在状态文档 §7 列出。
+
 ## 3. 验证现状与声明边界
 
-- 决策与 CI 已落地；实现后的本地验证（2026-12-18，Windows，`cargo fmt`、`clippy -D warnings`、`cargo test --workspace --all-targets`，56 项通过，含 7 项 `NOTE_TEST_FAULT` 模拟掉电/故障注入）见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §3。
-- GitHub Actions 三平台 CI **已真实运行并全部通过**：run `50104476882`（提交 `f38efaa`）Windows/Ubuntu/macOS 均为 success（fmt、clippy、test；Windows 55 / Ubuntu 53 / macOS 53 passed）。之后的提交只新增第 7 项移动中止测试与文档，最终运行记录以 GitHub Actions 同一仓库页面为准。核心（CLI/stdio MCP）三平台真实通过仅覆盖已测试的文件系统行为；桌面 GUI 三平台冒烟属 M3，未验证。
-- MCP 四个协议版本已由协议测试与真实 stdio 子进程测试覆盖；`Cargo.lock` 不含 `rmcp`。**DeepSeek Harness 真实模型会话**已通过 `@deepseek-ai/dsh-mcp-client` 连接 note stdio MCP 并验证：检索/读取、未点名工具时自主先 `note_search`、真实模型完成 create→verify→trust→search→read（会话证据见状态文档 §6.2）。真实模型未单独调用 `note_move`/`note_delete`/`note_lease`（由 stdio 自动化覆盖）。M3/M4/M5 仍未实施；M5 仅做性能与检索调优，边界/故障恢复测试（含模拟掉电）已在当前阶段完成，不推迟到 M5。
+- 决策与 CI 已落地；M0–M4 实现后的本地验证（2026-12-18，Windows，`cargo fmt`、`clippy -D warnings`、`cargo test --workspace --all-targets`，**237 项通过**，含原 7 项 `NOTE_TEST_FAULT` 模拟掉电/故障注入、11 项 HTTP 传输、71 项 runtime、99 项 desktop）见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §3。
+- GitHub Actions 三平台 CI **已真实运行**：M0–M2 的历史成功运行 `50104476882`（提交 `f38efaa`；Windows 55 / Ubuntu 53 / macOS 53 passed）与 `50109498661`（`4e5ad6b`；56/54/54 passed）均三平台 success（fmt、clippy、test）。M3/M4 最终提交的三平台结果与计数见状态文档 §6.1；桌面真实交互/托盘/系统通知/登录自启未做人工验收，不由编译/无头测试外推。
+- MCP 四个协议版本已由协议测试与真实 stdio 子进程测试覆盖；`Cargo.lock` 不含 `rmcp`。**DeepSeek Harness 真实模型会话**已通过 `@deepseek-ai/dsh-mcp-client` 连接 note stdio MCP 并验证：检索/读取、未点名工具时自主先 `note_search`、真实模型完成 create→verify→trust→search→read（会话证据见状态文档 §6.2）。真实模型未单独调用 `note_move`/`note_delete`/`note_lease`（由 stdio 自动化覆盖），HTTP 未用真实 AI 客户端实测。M3/M4 已实现；M5 仅做性能与检索调优，未开始；边界/故障恢复测试（含模拟掉电）已在当前阶段完成，不推迟到 M5。

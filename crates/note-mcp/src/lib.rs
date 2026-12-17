@@ -1,5 +1,6 @@
-//! MCP stdio adapter for note.
+//! MCP transports for note: stdio and desktop-hosted Streamable HTTP.
 
+pub mod http;
 pub mod protocol;
 pub mod server;
 pub mod tools;

@@ -33,6 +33,8 @@
 | 桌面应用、编辑器、图谱、反向链接、托盘/自启/巡检/通知、技术选型 | 同上 §8、§9 |
 | 安全、隐私、备份 | 同上 §10 |
 | 测试、验收、性能调优时机、实施阶段 | 同上 §11、§12.1 |
+| 当前实现范围、验证记录、已知边界与未人工验收项 | [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)、[docs/ACCEPTANCE_TESTS.md](docs/ACCEPTANCE_TESTS.md) |
+| M3/M4 内部接口（HTTP 传输、note-runtime 设置/巡检/通知、note-desktop） | [docs/M3_M4_INTERFACES.md](docs/M3_M4_INTERFACES.md)、[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §7.1、§8、§9 |
 | 术语 | 同上 附录 A |
 
 规则：文档是契约；修改行为/接口/流程时同步更新对应文档，并把新增文档登记到 `docs/README.md` 与本索引。项目具体规则只写在 `docs/`，不要复制进本文件。
