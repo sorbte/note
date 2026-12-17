@@ -72,4 +72,13 @@ Server 的 `initialize.instructions` 与各工具描述已经包含 [ARCHITECTUR
 
 ## 5. 验证方式与限制
 
-当前本地验证（2026-12-18，Windows）通过配置命令手动开启 stdio，并用真实 `note mcp` 子进程覆盖握手、工具调用、外部编辑、租约、移动/删除幂等与 stdout 纯净；**真实 AI 客户端的新会话规则遵循情况尚未验证**，需要按客户端实际版本人工执行并记录。HTTP 与桌面设置页在 M3/M4 完成前不可用。三平台兼容仅在 GitHub Actions 三平台真实运行通过后才可声明。
+当前本地验证（2026-12-18，Windows）通过配置命令手动开启 stdio，并用真实 `note mcp` 子进程覆盖握手、工具调用、外部编辑、租约、移动/删除幂等与 stdout 纯净。真实 AI 客户端使用 **DeepSeek Harness** 完成：通过 `@deepseek-ai/dsh-mcp-client` 的 stdio 配置将其接到隔离测试 vault（不改动仓库或用户 vault），在真实的 `dsh --profile headless --patch <overlay>` 会话中由真实模型调用本服务器。
+
+已实际验证：
+
+- 初始化/协议协商与 `tools/list` 成功：Harness 的 MCP SDK 成功连接到本服务器并发现全部工具，未出现初始化或工具发现失败（Harness 文档说明 SDK 选用新协议并在不支持时回退到兼容版本；本次未另行抓包记录协商版本）。
+- 读路径：会话中模型调用 `mcp__note__note_search` 与 `mcp__note__note_read`，返回正确的笔记内容、标题、`trust.effective=trusted`、`freshness=fresh`。
+- 规则遵循：在**没有点名任何工具**的提问“记忆里我们之前把真实 Harness MCP 验证口令记成什么了？只回复口令本身…”中，模型自主先调用了 `mcp__note__note_search` 并正确回答。证据是本次真实会话的工具调用序列（详见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §6）。
+- 写路径：另一真实会话完成 `mcp__note__note_create` → `mcp__note__note_verify` → `mcp__note__note_trust` → 默认 `mcp__note__note_search` → `mcp__note__note_read`；模型逐步使用返回的新 revision，最终独立 CLI 读取确认 `trust=trusted`、`verified_by=ai`、`freshness=fresh`。
+
+未在真实 AI 会话中验证：`note_move`、`note_delete`、`note_lease` 的真实模型调用（由 stdio 子进程自动化测试覆盖，不冒充实测）；HTTP MCP 与桌面设置页未实现（M3/M4）。真实客户端证据是 Harness 的 headless 运行，不代表其他客户端的行为；三平台兼容以 GitHub Actions 三平台结果为准。

@@ -397,7 +397,7 @@ sources:
 1. 获取 vault 级锁：先取进程内 Mutex，再取 `<vault>/.note/locks/vault.lock` 的跨进程咨询锁（建议 `fs4`；短临界区，带超时，超时返回 `BUSY`）。若这是针对已有笔记的 MCP 写操作，按 7.5 校验任务级租约：他人持有未过期租约且调用方没有有效 `lease_token` 时返回 `LEASE_HELD`；带 token 时校验归属、有效期与 fencing token。
 2. 更新时读取当前文件字节，计算 `revision = BLAKE3(完整文件字节)`，与调用方给的 `expected_revision` 比较；不一致立即返回 `REVISION_CONFLICT`，并附当前 revision，不写任何东西。创建时若目标路径已存在则失败。
 3. 生成新内容：合并元数据/正文，写入系统字段，校验 frontmatter 和字段约束；保留未知字段。若正文发生变化，把 `trust` 置回 `untrusted` 并清除信任评审字段（见 5.6）。
-4. 在目标同目录写临时文件 → `sync_all`/fsync → 用平台原子替换原语覆盖目标文件 → 尽量同步父目录。Unix 用 `rename` 后尝试 fsync 父目录（失败不反悔已提交的替换，只作为 best-effort）；Windows 用带 `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` 的 `MoveFileExW`，不能用假设已持久化的 `std::fs::rename`。**到这里，源数据提交完成。** 实现不宣称掉电崩溃一致性已经过故障注入验证；见 M0_DECISIONS 与实施状态。
+4. 在目标同目录写临时文件 → `sync_all`/fsync → 用平台原子替换原语覆盖目标文件 → 尽量同步父目录。Unix 用 `rename` 后尝试 fsync 父目录（失败不反悔已提交的替换，只作为 best-effort）；Windows 用带 `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` 的 `MoveFileExW`，不能用假设已持久化的 `std::fs::rename`。**到这里，源数据提交完成。** M1–M2 已用调试构建的进程中止故障注入测试覆盖临时文件创建/半写/fsync/替换前、替换后、删除 pending/unlink 后、索引 commit 后/manifest 前、generation 切换前等落盘边界（见 §6.8、§11.1）；这些模拟验证应用层的提交顺序与恢复，不等同于物理断电/硬件掉电测试，也不改变 Unix 目录 fsync 的 best-effort 语义。
 5. 在仍持有锁的情况下尝试增量更新索引：对变更文档先 delete-term 再 add，Tantivy commit（确认 commit 返回时已持久化；用选定版本做崩溃测试，必要时显式同步索引目录），再原子更新 manifest。若索引更新失败，不回滚 Markdown；返回成功并带 `index_deferred: true` 警告，由下一次搜索对账修复。
 6. 释放锁。
 
@@ -471,13 +471,18 @@ sources:
 
 | 故障点 | 结果 | 恢复 |
 |---|---|---|
-| 写 Markdown 的临时文件时崩溃 | 源文件未变，临时文件可能残留 | 清理残留临时文件；正式文件仍可读 |
-| 原子替换后、索引提交前崩溃 | 新 Markdown 已提交，索引旧 | 下次对账按 revision 差异 upsert |
-| 索引 commit 后、manifest 写入前崩溃 | 索引新，manifest 旧 | 下次对账重复 upsert（幂等）并写 manifest |
-| manifest 写一半崩溃 | 临时文件未替换，旧 manifest 有效 | 重试 |
+| 写 Markdown 的临时文件时进程中止/模拟掉电 | 源文件保持上一个完整提交版本，`.note-tmp-*.tmp` 残留（空/半写/已 fsync） | 新进程第一次持锁操作清理孤儿临时文件（不跟随链接、跳过隐藏目录但含 `.note`），源文件仍可读；之后正常更新成功 |
+| 替换后、索引提交前进程中止 | 源文件已是完整新版本；若模拟 rename 丢失则为完整旧版本，索引可能较新 | 下次对账以 Markdown 为准：新版本则失效旧信任并更新索引；旧版本则把索引收敛回旧版本 |
+| 索引 commit 后、manifest 写入前中止 | Tantivy 已含新文档，graph/manifest 旧 | 下次对账按旧 manifest 重复 delete-term/add（幂等）并写 graph/manifest；旧词条不再命中 |
+| 重建 generation 写完后、切换 CURRENT 前中止 | CURRENT 仍指向旧 generation，新 generation 成为孤儿 | 旧缓存继续可用；下一次成功对账/重建后清理不被 CURRENT 引用的旧 generation |
+| 删除 pending 已落盘、unlink 前中止 | 笔记文件仍在，幂等日志为 pending | 重试同一 key 重新校验租约/revision 后完成删除；索引随后对账清理 |
+| unlink 后、completed 落盘前中止 | 笔记文件已删，幂等日志仍 pending | 重试识别文件不存在，幂等完成日志并返回成功；索引对账移除 |
+| manifest 写一半崩溃 | 临时文件未替换，旧 manifest 有效 | 清理临时文件后重试/重建 |
 | 索引文件损坏/缺失/格式升级 | 缓存不可用，源文件不受影响 | 重建新 generation，原子切换 CURRENT |
 | 索引更新时磁盘满/无权限 | Markdown 已保存 | 返回成功 + `index_deferred` 警告；后续对账/重建 |
 | 锁等待超时 | 本次操作失败，无部分写入 | 返回 `BUSY`，调用方可重试 |
+
+**掉电/崩溃模拟方法与边界**：调试/测试构建（`debug_assertions`）提供仅由环境变量 `NOTE_TEST_FAULT` 激活的故障注入点，可在上述边界强制 `abort` 子进程（不执行清理/析构，等价于突然掉电）、注入原子替换 I/O 失败；`note-cli/tests/crash_recovery.rs` 用真实 `note` 子进程逐点验证，再用新进程恢复。release 构建不包含这些注入钩子。模拟还通过“先正常写入新 Markdown+索引，再恢复旧 Markdown 字节模拟目录项 rename 在掉电后丢失，而缓存已持久化”的模型覆盖跨文件系统排序差异；这验证应用层恢复策略，不证明真实硬件/OS 在任意掉电时刻的盘上状态，也不替代真实断电测试。
 
 ---
 
@@ -576,7 +581,7 @@ MCP Server 的 `instructions` 和工具描述应包含以下规则；若客户�
 - **获取**：`note_lease(action=acquire, id, ttl_seconds?)` 在 vault 锁内检查该笔记当前是否有未过期租约。没有或已过期则创建新租约，返回不透明 `lease_token`（含递增的 fencing 值）和 `expires_at`；由其他 AI 持有时返回 `LEASE_HELD`（附到期时间）。TTL 默认值可配置（例如 10 分钟）。
 - **续期与释放**：`renew`/`release` 必须带当前 `lease_token`，在锁内执行。过期判断用注入的 `Clock` 惰性完成，不需要后台进程清理；租约记录存于 `<vault>/.note/leases/`（不在可删除的索引缓存里），进程崩溃后靠 TTL 自动失效，不需要人工解锁。
 - **写入校验**：当某笔记存在未过期租约时，来自 MCP 的 `note_update`、`note_verify`、`note_trust`、`note_move`、`note_delete` 必须带匹配的 `lease_token`，否则返回 `LEASE_HELD`。带 token 的请求仍要在锁内校验租约归属、有效期和 `expected_revision`；任一失败都不写。租约过期、被释放或被人工接管后，旧 token 再写返回 `LEASE_LOST`，即使 revision 碰巧相同。旧持有者必须重读，重新取得租约或按普通乐观并发继续。
-- **人工接管**：GUI 显示“AI 正在编辑（到期时间、持有者）”，`note_read` 可返回有效租约摘要（不含 token）。人工保存、点击“接管”、删除或重命名该笔记都会立即使租约失效，旧 AI token 随即失效。若租约记录文件本身暂时被占用而无法替换，写入者会写入独立的 `.note/leases/<id>.revoked` 失效标记；所有 token 校验先检查该标记，因此旧 token 仍返回 `LEASE_LOST`，响应中带警告；后续成功 `acquire` 会清除标记。若记录和标记都写入失败，写入响应明确给出警告提示重试接管。租约不阻塞人工编辑、读取、搜索或其他笔记。
+- **人工接管**：GUI 显示“AI 正在编辑（到期时间、持有者）”，`note_read` 可返回有效租约摘要（不含 token）。人工保存、点击“接管”、删除或重命名该笔记都会立即使租约失效，旧 AI token 随即失效。若租约记录文件本身暂时被占用而无法替换，写入者会写入独立的 `.note/leases/<id>.revoked` 失效标记；所有 token 校验先检查该标记，因此旧 token 仍返回 `LEASE_LOST`，响应中带警告；后续成功 `acquire` 会清除标记。若记录和标记**都**写入失败（如磁盘满、目录不可写），写入响应会明确给出“lease invalidation failed”警告提示重试接管；在该降级状态下旧 token 仍可能被接受，直到 `note lease takeover <id>` 成功清理（故障注入测试 2026-12-18 覆盖此行为）。租约不阻塞人工编辑、读取、搜索或其他笔记。
 - **租约不是文件锁**：持有期间不长期占用操作系统锁或 vault 写锁；只在获取、续期、释放和实际提交时短暂取锁。租约只约束同一台机器上、使用同一 vault 的协作 MCP 写者；外部编辑器和跨机写入不受约束。
 - **与 revision 的关系**：租约减少返工，但不替代 `expected_revision`；fencing token 额外防止已过期的持有者在恢复后凭旧 token 写入。
 
@@ -733,7 +738,7 @@ docs/
   - 删除缓存/损坏缓存/索引格式升级后重建；
   - 索引更新失败时 Markdown 已保存且下次对账修复；
   - 锁竞争与超时。
-- **多进程/故障注入测试**：两个 MCP 进程并发写同一篇笔记，只能一个成功，另一个得到 `REVISION_CONFLICT`；带有效租约时其他 AI 写入得到 `LEASE_HELD`，过期/接管后旧 token 得到 `LEASE_LOST`；在源文件写入后、索引提交前后等位置模拟终止，验证恢复结果；Windows 文件占用/替换语义单独覆盖。
+- **多进程/故障注入测试**：两个 MCP 进程并发写同一篇笔记，只能一个成功，另一个得到 `REVISION_CONFLICT`；带有效租约时其他 AI 写入得到 `LEASE_HELD`，过期/接管后旧 token 得到 `LEASE_LOST`；在临时文件创建/半写/fsync/替换前、替换后，删除 pending/unlink 后，索引 commit 后/manifest 前、generation 切换后等位置强制中止真实 `note` 子进程，验证无撕裂、孤儿临时文件/旧 generation 清理、pending 重试幂等、索引重放与信任失效；用 `.note/leases` 写入失败注入验证租约记录与 `.revoked` 标记**双失败**时返回警告且旧 token 仍可用（需 `takeover` 恢复）。故障注入钩子只在调试/测试构建启用；Windows 文件占用/替换语义单独覆盖。
 - **平台兼容性测试**：使用 GitHub Actions 的 Windows、Linux、macOS runner 分别真实运行核心集成测试与纯 Rust 桌面应用构建/启动冒烟，覆盖文件锁、原子替换/落盘、大小写不敏感与 Unicode 文件名、配置/缓存目录、时区、文件监听、窗口渲染、系统托盘、开机自启项、系统通知权限；只做交叉编译检查不算通过。
 - **桌面应用端到端**：纯 Rust 原生窗口（无 WebView/浏览器/本地网站）；所见即所得与源码模式往返、反向链接面板、完整图谱、块引用/嵌入、编辑保存、冲突提示、外部变更刷新、待复核与未信任评审筛选、AI/人工核实标识、AI 租约提示与人工接管、重命名/移动提示、直接删除二次确认、MCP 设置页默认关闭/手动开启、开机自启开关、后台巡检定时触发与通知、通知点击跳转、托盘后台与显式退出、Markdown 原始 HTML/脚本不被执行、远程资源不自动加载。
 - **安全测试**：路径穿越、符号链接越界、超长/畸形 frontmatter、恶意 Markdown/HTML、未授权 HTTP 请求。
@@ -779,7 +784,7 @@ docs/
 | M2 | MCP stdio：核心工具（search/read/create/update/verify/trust/move/delete）+ 可选任务租约 `note_lease`、stdio 默认关闭/手动开启、instructions、错误模型、客户端配置样例 | 第 11.2 节第 1/8（租约）/10/12/13 项通过；真实新会话验证“先查知识库” |
 | M3 | 纯 Rust 桌面应用（egui/eframe）：列表/搜索、自研 WYSIWYG + 源码模式、反向链接、完整图谱、块引用/嵌入、元数据与核实、信任评审、待复核/未信任视图、重命名/移动提示、直接删除、租约提示与接管、监听刷新、冲突提示、设置页与托盘 | 第 11.2 节第 3/9/15 项通过；人工可用 |
 | M4 | 桌面内嵌 HTTP MCP（默认关闭/默认只读/令牌/TLS 配置、托盘后台托管）、开机自启、定时通知与后台巡检、HTML 导出/分享增强 | 第 11.2 节第 7/14/17 项通过；功能开发收尾，不含回收站/软删除、清理辅助/内容治理或内置版本历史 |
-| M5 | 性能调优（在功能开发完成后进行）：用实际使用中积累的笔记与查询做基准/检索评测；优化索引、`tantivy-jieba`/代码 analyzer、字段权重、查询、对账与桌面内存；三平台回归 | 性能/资源目标届时按实际规模确定；调优不改变功能语义与真源模型 |
+| M5 | 性能调优（在功能开发完成后进行）：用实际使用中积累的笔记与查询做基准/检索评测；优化索引、`tantivy-jieba`/代码 analyzer、字段权重、查询、对账与桌面内存；三平台回归 | 性能/资源目标届时按实际规模确定；调优不改变功能语义与真源模型。**边界/故障恢复（含模拟掉电）属于当前 M1/M2 功能验收，不推迟到 M5** |
 
 M1 + M2 已能实现“AI 按需写入、自主核实/评审、移动、直接删除和跨会话取用”；M3 提供纯 Rust 桌面编辑、反向链接/图谱与块引用；M4 提供手动开启的远程 HTTP MCP、开机自启、定时通知与后台巡检；M5 在功能完成后统一做性能与检索质量调优。stdio 模式不依赖桌面应用运行，HTTP 模式由桌面应用在开启后托管。
 

@@ -55,7 +55,8 @@
 
 - **路径**：锁定前先把 vault 根规范化为真实路径；对外/对索引使用 vault 相对 POSIX 路径。写入前统一校验并限制在 vault 根内：已实现拒绝绝对路径、`..` 越界、隐藏路径、非法便携文件名字符、Windows 保留设备名，以及笔记路径上的符号链接组件（Windows 同时检查 reparse point，包括目录联接/junction）；默认 `note_create` 路径与显式路径走同一套新建路径校验。路径越界返回 `PATH_OUTSIDE_VAULT`，目标已存在返回 `TARGET_EXISTS`。大小写不敏感和 Unicode 规范化（NFC/NFD 等）造成的路径等价/冲突仍需在三平台真实文件系统上验证并补强，未在三平台通过前不宣称完全覆盖。
 - **锁与运行时状态**：跨进程锁固定在 `<vault>/.note/locks/vault.lock`，与缓存目录和 `--cache-dir` 无关；锁路径由平台适配层用 `fs4` 实现，配合每 vault 进程内 Mutex。持锁时间限于一次提交/对账临界区，带超时，超时返回 `BUSY`；所有错误路径都释放锁。`.note/leases/`（含临时失效标记 `.revoked`）、`.note/locks/` 与 `.note/idempotency/` 是运行时状态，被 `.gitignore` 排除，不备份、不参与同步；`.note/config.toml` 与模板仍属 vault。人工写入使租约失效时，如果租约记录暂时无法替换，则写独立 `.revoked` 标记让旧 token 仍失败关闭（fail-closed），响应带警告。
-- **原子替换与落盘**：M1 提供统一原语——在目标同目录创建临时文件、写入并 `sync_all`/fsync，以平台原子替换覆盖目标（Unix `rename`；Windows 使用带 `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` 的 `MoveFileExW`，不依赖 `std::fs::rename` 的替换语义），然后尽量同步父目录；替换失败时清理临时文件且不破坏既有文件。Unix 的父目录 fsync 是 best-effort（失败不反悔已提交替换）；Windows 依赖 `MOVEFILE_WRITE_THROUGH`，不单独刷目录。该原语同时用于 Markdown、manifest、`CURRENT` 指针、租约记录等所有需要原子替换的写入。Windows 文件占用/替换语义已有本地专项测试（部分回链失败与租约记录被占用），掉电/崩溃一致性没有故障注入证明，不宣称已保证；Linux/macOS 的目录同步与文件占用行为尚待三平台 CI 验证。
+- **原子替换与落盘**：M1 提供统一原语——在目标同目录创建临时文件、写入并 `sync_all`/fsync，以平台原子替换覆盖目标（Unix `rename`；Windows 使用带 `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` 的 `MoveFileExW`，不依赖 `std::fs::rename` 的替换语义），然后尽量同步父目录；替换失败时清理临时文件且不破坏既有文件。Unix 的父目录 fsync 是 best-effort（失败不反悔已提交替换）；Windows 依赖 `MOVEFILE_WRITE_THROUGH`，不单独刷目录。该原语同时用于 Markdown、manifest、`CURRENT` 指针、租约记录等所有需要原子替换的写入。
+- **故障注入与掉电模拟（当前阶段 M1/M2 验证，不推迟到 M5）**：调试/测试构建（`debug_assertions`）支持 `NOTE_TEST_FAULT` 注入：在临时文件刚创建/半写/fsync 后/替换前/替换后、移动前/后、删除 pending 后/unlink 后、索引 commit 后/manifest 前、generation 切换前/后强制 `abort` 子进程；以及让 `.note/leases` 下原子替换注入 I/O 失败。release 构建不含这些钩子。配套恢复实现：新进程第一次持锁操作递归清理 `.note-tmp-*.tmp`（不跟随链接，跳过隐藏目录但含 `.note`）；成功对账后清理不被 `CURRENT` 引用的 `gen-*`；pending/unlink 崩溃由幂等删除与租约重校验恢复。测试还以“恢复旧 Markdown 字节模拟 rename 丢失而缓存已持久化”的方式验证源文件权威收敛。边界：这是应用层崩溃/掉电顺序模拟，不是硬件断电测试，也不把 Unix 目录 fsync 提升为硬保证；Windows 文件占用/替换与 Linux/macOS 行为以真实 CI 结果为准。
 - **目录与后续能力**：配置/缓存目录由平台适配层解析，默认缓存位于 vault 外；文件监听、托盘/通知/自启等在 M3/M4 也经平台边界隔离，不进入核心业务。
 
 ### 2.4 测试使用固定 `Clock`
@@ -66,6 +67,6 @@
 
 ## 3. 验证现状与声明边界
 
-- 决策与 CI 骨架已落地；实现后的本地验证记录（2026-12-18，Windows，`cargo fmt`、`clippy -D warnings`、`cargo test --workspace --all-targets`）见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §3。该记录只代表本地 Windows 自动化结果，不替代三平台 CI。
-- `.github/workflows/ci.yml` 已存在但尚未在 GitHub Actions 运行；**本轮不宣称 Windows、Linux、macOS 三平台已验证或兼容**，必须在三个平台的 runner 真实通过后才可声明。
-- MCP 四个协议版本已在 `note-mcp` 协议测试与真实 stdio 子进程测试中本地覆盖；`Cargo.lock` 不含 `rmcp`。真实 AI 客户端新会话是否先调用 `note_search` 尚未验证，需由用户配置客户端并保留人工记录；M3/M4/M5 仍未实施。
+- 决策与 CI 已落地；实现后的本地验证（2026-12-18，Windows，`cargo fmt`、`clippy -D warnings`、`cargo test --workspace --all-targets`，56 项通过，含 7 项 `NOTE_TEST_FAULT` 模拟掉电/故障注入）见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §3。
+- GitHub Actions 三平台 CI **已真实运行并全部通过**：run `50104476882`（提交 `f38efaa`）Windows/Ubuntu/macOS 均为 success（fmt、clippy、test；Windows 55 / Ubuntu 53 / macOS 53 passed）。之后的提交只新增第 7 项移动中止测试与文档，最终运行记录以 GitHub Actions 同一仓库页面为准。核心（CLI/stdio MCP）三平台真实通过仅覆盖已测试的文件系统行为；桌面 GUI 三平台冒烟属 M3，未验证。
+- MCP 四个协议版本已由协议测试与真实 stdio 子进程测试覆盖；`Cargo.lock` 不含 `rmcp`。**DeepSeek Harness 真实模型会话**已通过 `@deepseek-ai/dsh-mcp-client` 连接 note stdio MCP 并验证：检索/读取、未点名工具时自主先 `note_search`、真实模型完成 create→verify→trust→search→read（会话证据见状态文档 §6.2）。真实模型未单独调用 `note_move`/`note_delete`/`note_lease`（由 stdio 自动化覆盖）。M3/M4/M5 仍未实施；M5 仅做性能与检索调优，边界/故障恢复测试（含模拟掉电）已在当前阶段完成，不推迟到 M5。

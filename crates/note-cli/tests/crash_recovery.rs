@@ -13,7 +13,7 @@ use std::process::{Command, Output};
 
 use note_core::model::{UpdateInput, WriteContext};
 use note_core::{ErrorCode, NoteService};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 fn exe() -> &'static str {
@@ -646,5 +646,126 @@ fn lease_invalidation_double_failure_returns_warning_and_old_token_still_recover
         )
         .unwrap_err();
     assert_eq!(lost.code, ErrorCode::LeaseLost);
+    assert_eq!(env.temp_file_count(), 0);
+}
+
+#[test]
+fn crash_during_move_is_idempotent_on_retry_and_leaves_stale_links_for_doctor() {
+    // A: crash before the atomic move -> source and inbound links untouched.
+    let env = TestVault::new();
+    let target = env.create_verified(
+        "Move Crash Target",
+        "moveatomicplum original body",
+        "notes/move-src-before.md",
+    );
+    let target_id = target["id"].as_str().unwrap().to_string();
+    let target_rev = target["revision"].as_str().unwrap().to_string();
+    let linker = env.create_verified(
+        "Move Before Linker",
+        "[target](move-src-before.md)",
+        "notes/move-before-linker.md",
+    );
+    let linker_id = linker["id"].as_str().unwrap().to_string();
+    let linker_rev = linker["revision"].as_str().unwrap().to_string();
+    let linker_path = env.vault.join("notes/move-before-linker.md");
+    let linker_bytes = fs::read(&linker_path).unwrap();
+    let before_src = env.vault.join("notes/move-src-before.md");
+    let before_dst = env.vault.join("notes/move-dst-before.md");
+    let source_bytes = fs::read(&before_src).unwrap();
+
+    let output = env.run_with_fault(
+        &[
+            "move",
+            &target_id,
+            "--expected-revision",
+            &target_rev,
+            "--new-path",
+            "notes/move-dst-before.md",
+        ],
+        Some("abort:move:before_move|notes/move-dst-before.md"),
+    );
+    env.assert_crashed(&output, "move:before_move");
+    assert!(before_src.exists());
+    assert!(!before_dst.exists());
+    assert_eq!(fs::read(&before_src).unwrap(), source_bytes);
+    assert_eq!(fs::read(&linker_path).unwrap(), linker_bytes);
+
+    // Retry after recovery succeeds normally and rewrites the inbound link.
+    let moved = env.run_json(&[
+        "move",
+        &target_id,
+        "--expected-revision",
+        &target_rev,
+        "--new-path",
+        "notes/move-dst-before.md",
+    ]);
+    assert_eq!(moved["new_path"], "notes/move-dst-before.md");
+    assert_eq!(
+        moved["backlinks"]["updated"],
+        json!(["notes/move-before-linker.md"])
+    );
+    let linker_text = fs::read_to_string(&linker_path).unwrap();
+    assert!(linker_text.contains("move-dst-before.md"));
+    let linker_after = env.run_json(&["read", "--id", &linker_id]);
+    assert_ne!(linker_after["revision"], linker_rev);
+    let doctor = env.run_json(&["doctor", "--check"]);
+    assert_eq!(doctor["summary"]["broken_links"], 0);
+
+    // B: crash after the atomic rename/move but before backlinks + index sync.
+    // Target bytes are preserved; a fresh process reconciles the index and
+    // doctor reports the unrepaired inbound link. Retrying the same move is
+    // an idempotent success at the new path, not a second rename.
+    let target = env.create_verified(
+        "Move Crash After",
+        "moveafterquill original body",
+        "notes/move-src-after.md",
+    );
+    let after_id = target["id"].as_str().unwrap().to_string();
+    let after_rev = target["revision"].as_str().unwrap().to_string();
+    let after_bytes = fs::read(env.vault.join("notes/move-src-after.md")).unwrap();
+    env.create_verified(
+        "Move After Linker",
+        "[target](move-src-after.md)",
+        "notes/move-after-linker.md",
+    );
+    let before_src = env.vault.join("notes/move-src-after.md");
+    let after_dst = env.vault.join("notes/move-dst-after.md");
+    let output = env.run_with_fault(
+        &[
+            "move",
+            &after_id,
+            "--expected-revision",
+            &after_rev,
+            "--new-path",
+            "notes/move-dst-after.md",
+        ],
+        Some("abort:move:after_move|notes/move-dst-after.md"),
+    );
+    env.assert_crashed(&output, "move:after_move");
+    assert!(!before_src.exists());
+    assert_eq!(fs::read(&after_dst).unwrap(), after_bytes);
+    let doctor = env.run_json(&["doctor", "--check"]);
+    assert_eq!(doctor["cache"]["available"], true);
+    assert!(doctor["summary"]["broken_links"].as_u64().unwrap() >= 1);
+    let found = env.run_json(&["search", "moveafterquill", "--include-untrusted"]);
+    assert_eq!(found["results"].as_array().unwrap().len(), 1);
+    assert_eq!(found["results"][0]["id"], after_id);
+    assert_eq!(found["results"][0]["path"], "notes/move-dst-after.md");
+
+    let retried = env.run_json(&[
+        "move",
+        &after_id,
+        "--expected-revision",
+        &after_rev,
+        "--new-path",
+        "notes/move-dst-after.md",
+    ]);
+    assert_eq!(retried["old_path"], "notes/move-dst-after.md");
+    assert_eq!(retried["new_path"], "notes/move-dst-after.md");
+    assert_eq!(fs::read(&after_dst).unwrap(), after_bytes);
+    // Links were not rewritten before the crash; retry is only a successful
+    // no-op move, so doctor continues to surface the stale inbound link.
+    let doctor = env.run_json(&["doctor", "--check"]);
+    assert!(doctor["summary"]["broken_links"].as_u64().unwrap() >= 1);
     assert_eq!(env.temp_file_count(), 0);
 }

@@ -1,6 +1,6 @@
 # note — 个人 AI 知识库
 
-> **当前状态（2026-12-18）：M0–M2 已实现，本地 Windows 自动化测试已通过；M3（纯 Rust 桌面应用）与 M4（HTTP MCP、托盘、开机自启、后台巡检/通知）尚未实施，M5（性能与检索调优）未开始。三平台 GitHub Actions 与真实 AI 客户端新会话尚未实际验证。** 当前可用的是 `note` CLI（含 stdio MCP）与 `note-core`；没有桌面应用或 HTTP 服务。详见 [实施与验证状态](docs/IMPLEMENTATION_STATUS.md) 与 [M0 决策记录](docs/M0_DECISIONS.md)。
+> **当前状态（2026-12-18）：M0–M2 已实现并通过本地 Windows 测试（56 项，含崩溃/故障注入）、GitHub Actions 三平台 CI（Windows/Ubuntu/macOS）与 DeepSeek Harness 真实模型 MCP 会话验证。** M3（纯 Rust 桌面应用）与 M4（HTTP MCP、托盘、开机自启、后台巡检/通知）尚未实施，M5（仅性能与检索调优）未开始；边界/故障恢复测试已在本阶段完成，不推迟到 M5。当前可用的是 `note` CLI（含 stdio MCP）与 `note-core`；没有桌面应用或 HTTP 服务。详见 [实施与验证状态](docs/IMPLEMENTATION_STATUS.md) 与 [M0 决策记录](docs/M0_DECISIONS.md)。
 
 `note` 是一个面向个人使用的本地知识库项目：把可复用的知识保存在普通 Markdown 文件中，让 AI 通过 MCP 在需要时检索、读取和写入；同时规划一个纯 Rust 原生桌面应用，用于人阅读、所见即所得编辑、浏览反向链接与完整图谱，并管理知识的时效、信任和后台提醒。桌面应用属于后续阶段。
 
@@ -14,8 +14,8 @@
 
 ## 已实现范围（M0–M2）
 
-- **M0**：冻结口径记录、三平台 CI 工作流骨架（fmt / clippy / test）、验收用例映射与客户端配置文档。CI 工作流尚未实际运行。
-- **M1 `note-core` + `note` CLI**：Markdown/frontmatter 解析与未知字段保留；BLAKE3 revision；进程内锁 + 文件锁与 `BUSY` 超时；Windows/Unix 原子替换（Windows `MoveFileExW` 写穿）与直接删除；时效状态与信任评审（正文摘要绑定、失效与重审）；四类链接/块 ID 解析、反向链接与图谱派生缓存；Tantivy + `tantivy-jieba` 中英文/代码检索、增量对账、缓存删除/损坏重建、`omitted_*` 计数；任务级租约（TTL、fencing、人工接管/保存失效，记录被占用时用 fail-closed `.revoked` 标记）；`note_move` 入站链接尽力改写；直接删除两阶段幂等（pending 恢复也重验租约与 revision）；`note adopt` 人工纳管未纳管 Markdown 文件；`doctor`（含相对附件引用失效检查）、`reindex`、`index status`、`graph`、`backlinks` 等。
+- **M0**：冻结口径记录、三平台 CI 工作流（fmt / clippy / test，已在 GitHub Actions 三平台真实通过）、验收用例映射与客户端配置文档。
+- **M1 `note-core` + `note` CLI**：Markdown/frontmatter 解析与未知字段保留；BLAKE3 revision；进程内锁 + 文件锁与 `BUSY` 超时；Windows/Unix 原子替换（Windows `MoveFileExW` 写穿）与直接删除；时效状态与信任评审（正文摘要绑定、失效与重审）；四类链接/块 ID 解析、反向链接与图谱派生缓存；Tantivy + `tantivy-jieba` 中英文/代码检索、增量对账、缓存删除/损坏重建、`omitted_*` 计数；任务级租约（TTL、fencing、人工接管/保存失效，记录被占用时用 fail-closed `.revoked` 标记）；`note_move` 入站链接尽力改写；直接删除两阶段幂等（pending 恢复也重验租约与 revision）；`note adopt` 人工纳管未纳管 Markdown 文件；`doctor`（含相对附件引用失效检查）、`reindex`、`index status`、`graph`、`backlinks` 等；模拟掉电/进程中止的故障注入恢复测试（临时文件、替换、删除 pending/unlink、移动、索引 commit/generation 切换、租约双写失败）。
 - **M2 stdio MCP**：`note-mcp` 以行分隔 JSON-RPC 2.0 提供服务；9 个工具（`note_search`、`note_read`、`note_create`、`note_update`、`note_verify`、`note_trust`、`note_move`、`note_delete`、`note_lease`）；结构化 + 文本双输出、稳定错误码、`instructions`、默认关闭并需手动开启、`read-only`/`create-only`/`read-write` 模式；stdout 仅承载协议消息。支持 MCP 协议版本 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`。
 
 ## 快速开始（当前可用）
@@ -78,7 +78,7 @@ note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 
 ### 平台与运行方式
 
-- 目标平台：Windows、Linux、macOS；平台差异通过适配层隔离，并使用 GitHub Actions 三平台 runner 做真实文件系统与桌面冒烟测试。当前仅在本机 Windows 验证，三平台 CI 与桌面测试尚未运行，**不宣称三平台兼容**。
+- 目标平台：Windows、Linux、macOS；核心三平台文件系统 CI 已真实通过（Windows 55 / Ubuntu 53 / macOS 53 passed，见 [实施与验证状态](docs/IMPLEMENTATION_STATUS.md) §6）；桌面应用与桌面冒烟测试尚未实施（M3/M4）。
 - 当前运行时不依赖外部数据库、Node、Python 或 WebView；后续桌面能力同样保持纯 Rust。
 - 默认按需运行；后台驻留、开机自启与巡检由用户显式开启（后续 M4）。
 
@@ -116,8 +116,9 @@ note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 
 ## 开发状态与验证
 
-- M0–M2 本地验证（2026-12-18，Windows；`rustc`/`cargo` 1.100.1）：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 通过；共 49 个测试（核心 38、MCP 协议 6、CLI/MCP 端到端 5），详见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)。
-- **尚未完成/验证**：GitHub Actions 三平台真实运行、真实 AI 客户端新会话、M3 桌面应用、M4 HTTP/托盘/自启/巡检/通知、M5 性能与检索调优。三平台兼容只有在三平台 CI 真实通过后才可宣称。
+- M0–M2 本地验证（2026-12-18，Windows；`rustc`/`cargo` 1.100.1）：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 通过；共 56 个测试（核心 38、MCP 协议 6、CLI/MCP 端到端 5、崩溃/故障注入 7），详见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) §3。
+- **真实客户端验证**：DeepSeek Harness（`@deepseek-ai/dsh-mcp-client` stdio，真实 `deepseek-flash` 会话）实测通过检索/读取、**未点名工具时自主先调用 `note_search`**，以及 create→verify→trust→默认搜索→read 完整链路；证据与会话 ID 见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) §6。
+- **尚未完成/验证**：M3 桌面应用、M4 HTTP/托盘/自启/巡检/通知、M5 性能与检索调优；真实模型未单独调用 `note_move`/`note_delete`/`note_lease`（由 stdio 子进程自动化覆盖）。模拟掉电不等同物理断电测试。
 - 后续实现按架构文档阶段推进：M3 完成纯 Rust 桌面应用；M4 补齐 HTTP MCP、后台驻留、开机自启、巡检与通知；功能完成后再进入 M5 性能调优。
 
 欢迎在遵守 [AGENTS.md](AGENTS.md) 与项目文档的前提下参与贡献；提交前请确保不包含本地路径、个人信息、密钥、个人数据或临时生成物。

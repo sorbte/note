@@ -9,7 +9,7 @@
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 架构技术文档（v1.3，M0 已冻结）：项目边界、数据模型、时效与信任、索引一致性、MCP、纯 Rust 桌面应用、后台巡检/通知、安全、测试与实施阶段。 |
 | [M0_DECISIONS.md](M0_DECISIONS.md) | M0 决策记录：冻结口径索引、依赖锁定思路、stdio MCP 实现选择、平台适配层、测试时钟与验证声明边界。 |
 | [ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md) | §11.2 A01–A17 验收映射、M0/M1/M2 清单，以及实施后的实际自动化用例与本地执行记录。 |
-| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | M0–M2 实施与验证状态：已实现范围、使用入口、测试结果、验收对照、未完成项与已知限制。 |
+| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | M0–M2 实施与验证状态：已实现范围、使用入口、56 项测试（含模拟掉电/故障注入）、三平台 GitHub Actions CI 与 DeepSeek Harness 真实 AI 会话记录、未完成项与已知限制。 |
 | [MCP_CLIENT_SETUP.md](MCP_CLIENT_SETUP.md) | stdio MCP 手动开启、客户端配置示例、规则模板、协议版本与错误恢复；当前 HTTP 未实现。 |
 | [mcp-client-config.example.json](mcp-client-config.example.json) | MCP 客户端配置占位示例（不含真实路径或凭据）。 |
 
