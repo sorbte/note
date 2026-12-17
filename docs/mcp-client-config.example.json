@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "note": {
+      "command": "note",
+      "args": ["mcp", "--vault", "<ABSOLUTE_VAULT_PATH>"]
+    }
+  }
+}
