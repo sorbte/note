@@ -147,7 +147,7 @@ cargo run -p note-desktop -- --vault "<VAULT_PATH>"
 - **M0–M2 历史成功运行**：[CI #50104476882](https://github.com/sorbte/note/actions/runs/50104476882)，提交 `f38efaa`；Windows 55 passed / Ubuntu 53 / macOS 53，三平台全部 success。后续 `4e5ad6b`（新增第 7 项移动崩溃测试与文档）的运行 `50109498661` 也三平台全部 success：Windows 56 / Ubuntu 54 / macOS 54 passed。
 - **M3/M4 初始最终代码提交（独立审查修复后）**：[CI #50175931589](https://github.com/sorbte/note/actions/runs/50175931589)，提交 `f15511a`（含独立审查修复与 Unix watcher clippy 修复）：**Windows、Ubuntu、macOS 三个 job 全部 success**（fmt、clippy、全部测试）。实际测试数：**Windows 237 passed；Ubuntu 236 passed；macOS 236 passed；三平台 0 failed**。差异来源：原 M0–M2 的 2 个 Windows 专属锁/目录联接测试在非 Windows 跳过，而 `note-runtime` 新增 1 个 `#[cfg(unix)]` 设置文件权限专项测试在 Windows 跳过，净差为 Windows +1。
 - **M3/M4 首次运行** `50174176943`（提交 `2fbb988`）：Windows job 成功，但 Ubuntu 在 Clippy 阶段因 `watcher.rs` 的 `#[cfg(unix)]` 分支触发 `clippy::needless_bool` 失败（-D warnings），未作为通过证据；随后在 `f15511a` 将 `is_under` 的 Windows/Unix 实现按 `cfg` 拆分修复并重跑，上一条最终运行三平台全绿。此后本次文档同步提交的纯文档变更由同一 CI 工作流再次验证，最新运行见仓库 Actions 页面。
-- **实机修复后最终提交（2026-12-18）**：待本次提交推送后触发并补记实际 run ID、三平台成功/失败结果与计数（本地 Windows 已实测 253 项通过；未在本机验证 Linux/macOS 前不预填结果）。
+- **实机修复后最终代码提交（2026-12-18）**：提交 `d62df1e` 的 [run 50189990534](https://github.com/sorbte/note/actions/runs/50189990534)：**Windows 253 passed success、Ubuntu 251 passed success**（fmt、clippy、全部测试；两平台差 2 项来自平台专属测试）；macOS job 当时仍由 GitHub 托管 runner 排队（queued），不预填结果；macOS 与后续文档提交的最终运行状态见仓库 Actions 及最终答复。本地 Windows 验证 253 项通过与 Windows CI 一致。
 - 首次历史运行 `50100686273` 因 macOS 排队取消未作为通过证据；通过证据仅取成功完成的三平台运行。
 
 ### 6.2 DeepSeek Harness 真实 AI 客户端（stdio MCP）
