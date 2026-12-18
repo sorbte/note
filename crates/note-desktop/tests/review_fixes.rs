@@ -11,8 +11,8 @@ use eframe::egui;
 use note_core::model::{Actor, CreateInput, NoteKind, NoteStatus, UpdateInput, WriteContext};
 use note_core::service::{NoteService, ReadResult};
 use note_desktop::app::{
-    CloseDecision, ConfirmChoice, DeleteIntent, ExitRequest, NoteApp, PendingConfirm,
-    decide_close_request, decide_exit_request,
+    CloseDecision, ConfirmChoice, DeleteIntent, ExitRequest, HiddenStartGate, NoteApp,
+    PendingConfirm, decide_close_request, decide_exit_request, enforce_hidden_start_visibility,
 };
 use note_desktop::browse::TrustFilter;
 use note_desktop::editor::EditorMode;
@@ -69,6 +69,25 @@ fn render(app: &mut NoteApp, ctx: &egui::Context, frames: usize) {
         let mut output = ctx.run_ui(input, |ui| app.render_ui(ui, ctx));
         output.textures_delta.clear();
     }
+}
+
+/// Collect the values of `ViewportCommand::Visible(..)` from a frame's root
+/// viewport output (exactly what an eframe backend receives and applies).
+fn visible_commands(output: &egui::FullOutput) -> Vec<bool> {
+    output
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map(|viewport| {
+            viewport
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    egui::ViewportCommand::Visible(visible) => Some(*visible),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 struct TestEnv {
@@ -850,10 +869,25 @@ fn hidden_start_without_tray_shows_window_and_background_close_never_hides_witho
     assert!(app.tray_error.is_none());
     assert!(app.hidden_start);
     assert!(app.window_hidden);
+    assert!(
+        app.hidden_start_gate.pending(),
+        "hidden startup starts with one pending visibility enforcement"
+    );
     // First tick must surface the window instead of staying invisible forever.
     app.tick(&env.ctx);
     assert!(!app.hidden_start);
+    assert!(!app.hidden_start_gate.pending());
     assert!(!app.window_hidden, "tray unavailable -> window shown");
+    // Rendering the fallback window must not emit a (late) Visible(false).
+    let mut out = env
+        .ctx
+        .run_ui(frame_input(), |ui| app.render_ui(ui, &env.ctx));
+    let visible = visible_commands(&out);
+    out.textures_delta.clear();
+    assert!(
+        !visible.contains(&false),
+        "tray unavailable fallback must not hide: {visible:?}"
+    );
     assert!(
         app.status_message
             .as_deref()
@@ -905,6 +939,170 @@ fn hidden_start_without_tray_shows_window_and_background_close_never_hides_witho
         decide_close_request(false, true, false, false),
         CloseDecision::AllowClose
     );
+}
+
+// ---------------------------------------------------------------------------
+// Hidden startup: enforce real OS visibility with a one-shot viewport command
+// ---------------------------------------------------------------------------
+
+#[test]
+fn hidden_start_gate_sends_visible_false_once_and_tray_open_window_wins() {
+    // Pure gate truth table.
+    assert!(!HiddenStartGate::new(false).pending());
+    let mut gate = HiddenStartGate::new(true);
+    assert!(gate.pending());
+    assert!(
+        !gate.take_hide_command(false, true),
+        "no tray -> never hide the only window"
+    );
+    assert!(
+        !gate.pending(),
+        "gate is consumed even when the tray is missing (no late hide)"
+    );
+    assert!(!gate.take_hide_command(true, true));
+    let mut gate = HiddenStartGate::new(true);
+    assert!(
+        !gate.take_hide_command(true, false),
+        "already-visible window must not be hidden"
+    );
+    let mut gate = HiddenStartGate::new(true);
+    assert!(gate.take_hide_command(true, true));
+    assert!(!gate.take_hide_command(true, true), "hide is one-shot");
+    let mut gate = HiddenStartGate::new(true);
+    gate.cancel();
+    assert!(
+        !gate.take_hide_command(true, true),
+        "cancelled by show_window / explicit open"
+    );
+
+    // Headless egui frame: first frame with a tray available emits exactly one
+    // ViewportCommand::Visible(false) in the root viewport output.
+    let ctx = egui::Context::default();
+    let mut gate = HiddenStartGate::new(true);
+    let mut out = ctx.run_ui(frame_input(), |_ui| {
+        assert!(enforce_hidden_start_visibility(&ctx, &mut gate, true, true));
+    });
+    assert_eq!(
+        visible_commands(&out),
+        vec![false],
+        "first frame must send Visible(false) exactly once: {:?}",
+        visible_commands(&out)
+    );
+    out.textures_delta.clear();
+
+    // Later frames/tick must not re-hide (otherwise tray OpenWindow would be
+    // undone on the next tick).
+    let mut out = ctx.run_ui(frame_input(), |_ui| {
+        assert!(!enforce_hidden_start_visibility(
+            &ctx, &mut gate, true, true
+        ));
+    });
+    assert!(
+        visible_commands(&out).is_empty(),
+        "later frames must not emit Visible(false) again: {:?}",
+        visible_commands(&out)
+    );
+    out.textures_delta.clear();
+
+    // Tray missing: no visibility command at all (fallback shows the window).
+    let ctx = egui::Context::default();
+    let mut gate = HiddenStartGate::new(true);
+    let mut out = ctx.run_ui(frame_input(), |_ui| {
+        assert!(!enforce_hidden_start_visibility(
+            &ctx, &mut gate, false, true
+        ));
+    });
+    assert!(
+        visible_commands(&out).is_empty(),
+        "tray missing -> no hide command: {:?}",
+        visible_commands(&out)
+    );
+    out.textures_delta.clear();
+
+    // Same-tick hide then tray OpenWindow: commands are ordered hide -> show,
+    // so the backend ends visible; the gate must not fire again later.
+    let ctx = egui::Context::default();
+    let mut gate = HiddenStartGate::new(true);
+    let mut out = ctx.run_ui(frame_input(), |_ui| {
+        assert!(enforce_hidden_start_visibility(&ctx, &mut gate, true, true));
+        // Same order as tick(): one-shot hide first, then polled tray action.
+        gate.cancel();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    });
+    assert_eq!(
+        visible_commands(&out),
+        vec![false, true],
+        "last visibility command must be Visible(true) after a same-tick OpenWindow: {:?}",
+        visible_commands(&out)
+    );
+    out.textures_delta.clear();
+    let mut out = ctx.run_ui(frame_input(), |_ui| {
+        assert!(!enforce_hidden_start_visibility(
+            &ctx, &mut gate, true, true
+        ));
+    });
+    assert!(
+        visible_commands(&out).is_empty(),
+        "no re-hide after the window was opened: {:?}",
+        visible_commands(&out)
+    );
+    out.textures_delta.clear();
+}
+
+#[test]
+fn tray_open_window_cancels_pending_first_hide_and_no_later_frame_rehides() {
+    let env = TestEnv::new();
+    // (a) hidden startup with no tray: even a render before the first tick
+    // must not emit Visible(false); the gate is consumed and tick shows window.
+    let mut app = NoteApp::new_headless_hidden(&env.ctx, env.runtime(), true);
+    assert!(app.hidden_start_gate.pending());
+    let mut out = env
+        .ctx
+        .run_ui(frame_input(), |ui| app.render_ui(ui, &env.ctx));
+    assert!(
+        visible_commands(&out).is_empty(),
+        "no tray -> render-only must never emit Visible(false): {:?}",
+        visible_commands(&out)
+    );
+    out.textures_delta.clear();
+    assert!(
+        !app.hidden_start_gate.pending(),
+        "gate is consumed even without a tray"
+    );
+    app.tick(&env.ctx);
+    assert!(
+        !app.window_hidden,
+        "tray unavailable fallback shows the window"
+    );
+    assert!(!app.hidden_start);
+    app.runtime.shutdown();
+    drop(app);
+
+    // (b) Tray "OpenWindow" arriving before any hide command was enforced:
+    // show_window (what TrayAction::OpenWindow calls) cancels the pending hide
+    // and sets the logical state visible; the next tick/frame must not hide.
+    let mut app = NoteApp::new_headless_hidden(&env.ctx, env.runtime(), true);
+    assert!(app.hidden_start_gate.pending());
+    app.show_window(&env.ctx);
+    assert!(!app.window_hidden);
+    assert!(
+        !app.hidden_start_gate.pending(),
+        "opening from the tray cancels the pending first hide"
+    );
+    app.tick(&env.ctx);
+    let mut out = env
+        .ctx
+        .run_ui(frame_input(), |ui| app.render_ui(ui, &env.ctx));
+    let visible = visible_commands(&out);
+    assert!(
+        !visible.contains(&false),
+        "no late Visible(false) after OpenWindow: {visible:?}"
+    );
+    assert!(!app.window_hidden, "window stays logically visible");
+    out.textures_delta.clear();
+    app.runtime.shutdown();
 }
 
 // ---------------------------------------------------------------------------
@@ -1088,6 +1286,157 @@ fn async_refresh_latest_generation_wins_and_save_updates_session_before_worker()
         backlinks.backlinks
     );
     app.runtime.shutdown();
+}
+
+// ---------------------------------------------------------------------------
+// Non-blocking manual patrol request (runtime scheduler thread)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn manual_patrol_request_returns_immediately_and_completes_via_poll_events() {
+    let env = TestEnv::new();
+    let _due = env
+        .service
+        .create(
+            CreateInput {
+                title: "Patrol Due Note".into(),
+                body: "review due fixture body\n".into(),
+                verified: true,
+                review_after: Some(chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap()),
+                ..CreateInput::default()
+            },
+            Actor::Human,
+        )
+        .unwrap();
+    let mut app = env.app();
+    assert!(app.runtime.recent_patrol().is_none());
+    assert!(!app.patrol_in_flight());
+
+    // Scheduled patrol stays off; in-app/system notifications off for the first
+    // request so the completion status is not immediately replaced by a
+    // NotificationAdded status line.
+    let mut candidate = app.runtime.settings().clone();
+    assert!(
+        !candidate.background.patrol.enabled,
+        "scheduled patrol default is off"
+    );
+    candidate.background.in_app_notifications = false;
+    candidate.background.system_notifications = false;
+    app.runtime.update_settings(candidate).unwrap();
+
+    // 1) Request returns immediately: runtime mirrors only refresh in poll_events.
+    app.request_patrol_now();
+    assert!(app.patrol_error.is_none(), "{:?}", app.patrol_error);
+    assert!(app.patrol_in_flight());
+    assert!(
+        app.status_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("已提交"),
+        "{:?}",
+        app.status_message
+    );
+    assert!(
+        app.runtime.recent_patrol().is_none(),
+        "request itself must not wait for / refresh the recent_patrol mirror"
+    );
+    assert!(app.runtime.notifications().is_empty());
+    // The in-flight hint renders in both views without running the patrol.
+    app.view = note_desktop::app::View::Notifications;
+    render(&mut app, &env.ctx, 1);
+    app.view = note_desktop::app::View::Settings;
+    render(&mut app, &env.ctx, 1);
+    assert!(
+        app.patrol_in_flight(),
+        "render_ui must not execute the patrol on the UI thread"
+    );
+
+    // 2) Completion is observed through poll_events (driven by tick()).
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while app.patrol_in_flight() && std::time::Instant::now() < deadline {
+        app.tick(&env.ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !app.patrol_in_flight(),
+        "PatrolCompleted event must clear the in-flight hint"
+    );
+    let first_run = app
+        .runtime
+        .recent_patrol()
+        .cloned()
+        .expect("recent_patrol mirror is updated via poll_events");
+    assert!(!first_run.summary.is_empty(), "{first_run:?}");
+    assert!(app.patrol_error.is_none(), "{:?}", app.patrol_error);
+    assert!(
+        app.status_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("后台巡检完成"),
+        "{:?}",
+        app.status_message
+    );
+    assert!(
+        app.runtime.notifications().is_empty(),
+        "in_app_notifications=false produced no notifications"
+    );
+
+    // 3) With in-app notifications enabled, another request (still with
+    // scheduled patrol disabled) produces notification events via poll_events.
+    // Add a new due note first: notification de-duplication keys were already
+    // recorded for the first batch even though in-app notifications were off.
+    let _due_two = env
+        .service
+        .create(
+            CreateInput {
+                title: "Patrol Due Note Two".into(),
+                body: "second review due fixture body\n".into(),
+                verified: true,
+                review_after: Some(chrono::NaiveDate::from_ymd_opt(2020, 1, 2).unwrap()),
+                ..CreateInput::default()
+            },
+            Actor::Human,
+        )
+        .unwrap();
+    let mut candidate = app.runtime.settings().clone();
+    candidate.background.in_app_notifications = true;
+    app.runtime.update_settings(candidate).unwrap();
+    app.request_patrol_now();
+    assert!(app.patrol_in_flight());
+    assert_eq!(
+        app.runtime.recent_patrol().map(|run| run.summary.clone()),
+        Some(first_run.summary.clone()),
+        "request does not synchronously replace the recent_patrol mirror"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while app.patrol_in_flight() && std::time::Instant::now() < deadline {
+        app.tick(&env.ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!app.patrol_in_flight());
+    assert!(app.patrol_error.is_none(), "{:?}", app.patrol_error);
+    assert!(
+        !app.runtime.notifications().is_empty(),
+        "manual patrol with scheduled patrol disabled still produced in-app notifications"
+    );
+    app.view = note_desktop::app::View::Notifications;
+    render(&mut app, &env.ctx, 2);
+
+    // 4) After shutdown the request is rejected through the existing error path.
+    app.runtime.shutdown();
+    app.request_patrol_now();
+    assert!(!app.patrol_in_flight());
+    let err = app
+        .patrol_error
+        .clone()
+        .expect("shutdown rejection is surfaced");
+    assert!(err.contains("立即运行巡检失败"), "{err}");
+    assert!(
+        app.status_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("立即运行巡检失败")
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -68,7 +68,7 @@ Accept: application/json
 
 **传输范围**：当前为 stateless Streamable HTTP 子集——单端点 `POST /mcp`，复用与 stdio 相同的工具/权限/锁语义；不签发 `Mcp-Session-Id`、不提供 GET SSE 服务器主动流、不支持 DELETE 会话终止（GET/DELETE 返回 405）；工具请求/响应均为 JSON（不升级 SSE）。请求体上限 2 MiB。未授权请求返回 401（带 `WWW-Authenticate: Bearer`），错误响应与日志均不泄露令牌；轮换令牌后旧令牌立即失效。HTTP 与 stdio 可同时连接同一 vault，写入按 revision/租约/锁协调。切换 vault 需退出应用后以新 `--vault` 重启（无应用内切换 UI）。
 
-**验证边界**：HTTP 通过真实 TCP/TLS 自动化测试（note-mcp 11 项与 note-runtime 托管 4 项）验证，包括 401、默认只读、写开启、revision 冲突、错误状态码、轮换令牌、TLS 自签证书握手、非 loopback 无 TLS 拒绝、端口释放与回滚；**尚未用真实 AI 客户端通过 HTTP 实测**，非 loopback 正向 TLS 监听未在测试中实际暴露网卡。stdio 的 DeepSeek Harness 真实会话证据见 §5 与状态文档 §6.2。
+**验证边界**：HTTP 通过真实 TCP/TLS 自动化测试（note-mcp 11 项与 note-runtime 托管 4 项）验证，包括 401、默认只读、写开启、revision 冲突、错误状态码、轮换令牌、TLS 自签证书握手、非 loopback 无 TLS 拒绝、端口释放与回滚；**已在 Windows 实机用真实 DeepSeek Harness `streamable-http` 客户端连接运行中的桌面托管服务实测**：默认只读会话 `session-7a9b1452-09fe-4ff1-bdd0-eaf0651ae464` 自主先检索/读取并回答 `beta-token`；设置页显式开启写工具后的会话 `session-27232ac9-0138-49e2-801b-55ffc9804123` 完成 search→create→read→verify→trust→search→read，独立 CLI 核对 `id=01MA350FMTB911CXW0WYZBA009` trusted/verified_by=ai，证据见状态文档 §3.1、§6.3。非 loopback 正向 TLS 监听未实际暴露网卡；其他客户端的 SSE/会话期望未测（服务为无状态 JSON 子集）。stdio 的 DeepSeek Harness 真实会话证据见 §5 与状态文档 §6.2。
 
 ## 3. 给 AI 客户端的规则模板
 
@@ -110,4 +110,4 @@ Server 的 `initialize.instructions` 与各工具描述已经包含 [ARCHITECTUR
 - 规则遵循：在**没有点名任何工具**的提问“记忆里我们之前把真实 Harness MCP 验证口令记成什么了？只回复口令本身…”中，模型自主先调用了 `mcp__note__note_search` 并正确回答。证据是本次真实会话的工具调用序列（详见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §6）。
 - 写路径：另一真实会话完成 `mcp__note__note_create` → `mcp__note__note_verify` → `mcp__note__note_trust` → 默认 `mcp__note__note_search` → `mcp__note__note_read`；模型逐步使用返回的新 revision，最终独立 CLI 读取确认 `trust=trusted`、`verified_by=ai`、`freshness=fresh`。
 
-未在真实 AI 会话中验证：`note_move`、`note_delete`、`note_lease` 的真实模型调用（由 stdio 子进程自动化测试覆盖，不冒充实测）；HTTP 入口尚未用真实 AI 客户端实测（仅有真实 TCP/TLS 自动化与 MCP 协议请求测试）；桌面设置页的 HTTP/TLS 配置映射由运行时/无头 UI 测试覆盖，但真实桌面交互验收未做。真实客户端证据是 Harness 的 headless stdio 运行，不代表其他客户端的行为；三平台兼容与测试计数以 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §6.1 的实际 CI 记录为准。
+未在真实 AI 会话中验证：`note_move`、`note_delete`、`note_lease` 的真实模型调用（由 stdio 子进程自动化测试覆盖，不冒充实测）；HTTP 入口已在 Windows 实机用真实 Harness `streamable-http` 客户端完成只读与写入闭环（状态文档 §3.1、§6.3）；未用其他客户端、SSE/会话期望或真实非 loopback TLS 网络部署验证。桌面设置页的 HTTP/TLS 配置映射由运行时/无头 UI 测试覆盖；Windows 实机真实点击已开启 HTTP、生成令牌、允许写入并保存，未对每项 TLS 表单字段逐一人工点验，Linux/macOS 原生桌面未人工验收。真实客户端证据来自本机 Harness 的 headless 运行，不代表其他客户端的行为；三平台兼容与测试计数以 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §6.1 的实际 CI 记录为准。

@@ -108,11 +108,17 @@ impl DesktopRuntime {
     /// enabled), autostart repair (when enabled), vault watcher and patrol
     /// scheduler. HTTP start failures are captured in `http_status()` and do
     /// not prevent the runtime from starting.
+    ///
+    /// The real autostart backend registers the current executable with
+    /// `--hidden --vault <vault> --cache-dir <cache root> --config-dir
+    /// <config_dir>` (all absolute) so a login launch reopens this vault, cache
+    /// and local settings instead of the defaults.
     pub fn new(note: NoteService, paths: RuntimePaths) -> Result<Self> {
-        let autostart: Arc<dyn AutostartBackend> = match SystemAutostart::for_current_executable() {
-            Ok(backend) => Arc::new(backend),
-            Err(message) => Arc::new(UnavailableAutostart { message }),
-        };
+        let autostart: Arc<dyn AutostartBackend> =
+            match SystemAutostart::for_note_runtime(&note, &paths) {
+                Ok(backend) => Arc::new(backend),
+                Err(message) => Arc::new(UnavailableAutostart { message }),
+            };
         let notifier: Arc<dyn SystemNotifier> = Arc::new(DesktopNotifier::new());
         Self::with_backends(note, paths, notifier, autostart)
     }
@@ -375,7 +381,11 @@ impl DesktopRuntime {
         events
     }
 
-    /// Run a patrol immediately (serialized with the background scheduler).
+    /// Run a patrol immediately on the calling thread and return its result.
+    /// This blocks for the whole scan (doctor + notification + persistence);
+    /// GUI event loops should use [`DesktopRuntime::request_patrol_now`] instead
+    /// and consume [`RuntimeEvent::PatrolCompleted`] from `poll_events`.
+    /// Serialized with the background scheduler via the shared run lock.
     pub fn run_patrol_now(&mut self) -> Result<PatrolRun> {
         if self.shut_down {
             return Err(RuntimeError::new("运行时已关闭，无法运行巡检"));
@@ -383,6 +393,25 @@ impl DesktopRuntime {
         let result = patrol::run_patrol_cycle(&self.shared, &self.note, self.notifier.as_ref());
         self.sync_mirrors();
         result
+    }
+
+    /// Request an immediate patrol from the background scheduler thread and
+    /// return right away without scanning the vault on the calling thread.
+    /// Works even when scheduled patrol is disabled (`patrol.enabled = false`).
+    ///
+    /// The always-running scheduler executes one serialized patrol per pending
+    /// request (duplicate requests merge into one flag; a request arriving
+    /// during a run is honored by one follow-up run) using the same
+    /// dedupe/notification/persistence path as scheduled runs. Progress and
+    /// results are observed through `poll_events` (`PatrolCompleted`,
+    /// `NotificationAdded`, `Error`), `recent_patrol()` and `notifications()`.
+    /// Returns an error when the runtime has been shut down.
+    pub fn request_patrol_now(&mut self) -> Result<()> {
+        if self.shut_down {
+            return Err(RuntimeError::new("运行时已关闭，无法请求巡检"));
+        }
+        self.shared.request_patrol();
+        Ok(())
     }
 
     pub fn recent_patrol(&self) -> Option<&PatrolRun> {
@@ -564,6 +593,7 @@ mod tests {
         runtime.shutdown();
         assert!(runtime.update_settings(DesktopSettings::default()).is_err());
         assert!(runtime.run_patrol_now().is_err());
+        assert!(runtime.request_patrol_now().is_err());
         assert_eq!(runtime.http_status(), HttpRuntimeStatus::stopped());
         drop(runtime);
     }

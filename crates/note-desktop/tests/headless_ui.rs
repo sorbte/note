@@ -447,9 +447,35 @@ fn headless_render_all_views_modes_editors_and_conflicts() {
         render(&mut app, &mut frames, 2);
     }
 
-    // 8. Notifications: run patrol now, then render the notification center.
-    app.run_patrol_now();
+    // 8. Notifications: submit a non-blocking patrol request; the runtime
+    // scheduler thread runs it and completion arrives via poll_events (tick).
+    app.request_patrol_now();
+    assert!(app.patrol_error.is_none(), "{:?}", app.patrol_error);
+    assert!(
+        app.patrol_in_flight(),
+        "in-flight hint is set until the completion event is polled"
+    );
+    assert!(
+        app.runtime.recent_patrol().is_none(),
+        "request returns before the scheduler result is mirrored; mirrors only refresh in poll_events"
+    );
     app.view = View::Notifications;
+    // Renders the in-flight indicator without waiting for the patrol.
+    render(&mut app, &mut frames, 1);
+    let patrol_deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while app.patrol_in_flight() && std::time::Instant::now() < patrol_deadline {
+        app.tick(&ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !app.patrol_in_flight(),
+        "patrol completion/error event must be polled"
+    );
+    assert!(
+        app.runtime.recent_patrol().is_some(),
+        "recent_patrol mirror is updated by poll_events"
+    );
+    assert!(app.patrol_error.is_none(), "{:?}", app.patrol_error);
     render(&mut app, &mut frames, 3);
     assert!(
         app.pump_refresh(Duration::from_secs(20)),

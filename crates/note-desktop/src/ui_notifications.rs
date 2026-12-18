@@ -24,6 +24,7 @@ impl NoteApp {
         let settings = self.runtime.settings().clone();
         let paused = settings.background.patrol.notifications_paused;
         let recent = self.runtime.recent_patrol().cloned();
+        let patrol_in_flight = self.patrol_in_flight();
 
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("通知中心").size(18.0).strong());
@@ -54,16 +55,25 @@ impl NoteApp {
             }
             if ui
                 .button("立即运行巡检")
-                .on_hover_text("只读体检（待复核/过期、链接结构、索引健康），不修改 Markdown")
+                .on_hover_text("只读体检（待复核/过期、链接结构、索引健康），不修改 Markdown。提交到后台调度线程后立即返回，完成后自动更新最近运行/通知；不阻塞界面")
                 .clicked()
             {
                 patrol_now = true;
+            }
+            if patrol_in_flight {
+                badge(ui, "巡检进行中…（后台）", ACCENT);
             }
         });
         muted(
             ui,
             "后台巡检只读、不修改笔记、不调用 AI；同一批问题按去重键只通知一次；系统通知默认仅摘要/数量（是否含标题由设置决定）；点击通知按 NavigationTarget 跳转到评审视图对应筛选。",
         );
+        if patrol_in_flight {
+            muted(
+                ui,
+                "已提交立即巡检：后台调度线程正在执行（只读，不阻塞界面）；完成后自动更新“最近一次巡检”和通知。",
+            );
+        }
         if let Some(message) = &self.notif_message {
             banner(ui, message, SOFT_ACCENT_BG, ACCENT_DARK);
         }
@@ -203,7 +213,8 @@ impl NoteApp {
             self.toggle_notifications_paused();
         }
         if patrol_now {
-            self.run_patrol_now();
+            self.request_patrol_now();
+            ui.ctx().request_repaint();
         }
         if let Some(id) = click_id {
             self.click_notification(&id);

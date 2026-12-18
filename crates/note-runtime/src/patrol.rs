@@ -123,6 +123,10 @@ pub(crate) struct SharedState {
     pub recent_run: Option<PatrolRun>,
     pub notifications: Vec<InAppNotification>,
     pub state_path: PathBuf,
+    /// Set by `DesktopRuntime::request_patrol_now`; taken by the scheduler
+    /// thread before it runs a manual patrol. Transient (never persisted):
+    /// repeated requests coalesce into one pending flag.
+    pub manual_patrol_request: bool,
 }
 
 impl SharedState {
@@ -155,6 +159,7 @@ impl RuntimeShared {
                 recent_run: state_file.recent_run.clone(),
                 notifications: state_file.notifications.clone(),
                 state_path,
+                manual_patrol_request: false,
             }),
             wake: Condvar::new(),
             run_lock: Mutex::new(()),
@@ -169,6 +174,18 @@ impl RuntimeShared {
 
     pub fn push_event(&self, event: RuntimeEvent) {
         self.lock_state().events.push(event);
+    }
+
+    /// Signal the always-running scheduler thread that a manual patrol was
+    /// requested. Only sets a coalescing flag and wakes the thread; the caller
+    /// never scans the vault. Requests arriving before the scheduler takes the
+    /// flag merge into one run; requests arriving while a run is executing set
+    /// the flag again and are honored by one follow-up run (still serialized on
+    /// the scheduler thread and via `run_lock`).
+    pub fn request_patrol(&self) {
+        let mut state = self.lock_state();
+        state.manual_patrol_request = true;
+        self.wake.notify_all();
     }
 }
 
@@ -739,6 +756,21 @@ fn scheduler_loop(
 ) {
     while !stop.load(Ordering::SeqCst) {
         let mut state = shared.lock_state();
+        // "Run now" requests are handled on this scheduler thread and are
+        // honored even when scheduled patrol is disabled. Taking the flag
+        // before running merges duplicates that arrived while waiting; a
+        // request arriving during the run sets it again for one follow-up run.
+        if std::mem::take(&mut state.manual_patrol_request) {
+            drop(state);
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            // Errors are already queued as RuntimeEvent::Error by
+            // run_patrol_cycle; an explicit request does not move the
+            // schedule's backoff timestamp.
+            let _ = run_patrol_cycle(&shared, &note, notifier.as_ref());
+            continue;
+        }
         if !state.patrol.enabled {
             let _ = shared.wake.wait_timeout(state, Duration::from_millis(500));
             continue;

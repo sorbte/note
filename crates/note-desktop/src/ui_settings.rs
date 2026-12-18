@@ -9,7 +9,7 @@ use crate::runtime_glue::{
     stdio_mode_label, try_update_settings,
 };
 use crate::ui_widgets::{
-    ACCENT_DARK, CARD_BG, ERR_COLOR, OK_COLOR, SOFT_ACCENT_BG, SOFT_ERR_BG, SOFT_OK_BG,
+    ACCENT_DARK, CARD_BG, ERR_COLOR, MUTED, OK_COLOR, SOFT_ACCENT_BG, SOFT_ERR_BG, SOFT_OK_BG,
     SOFT_WARN_BG, WARN_COLOR, badge, banner, muted, section_heading,
 };
 
@@ -24,6 +24,7 @@ impl NoteApp {
         // Snapshot of effective (persisted/applied) settings for honest
         // "当前生效" summaries while a draft may differ or have failed to save.
         let effective_background = self.runtime.settings().background.clone();
+        let patrol_in_flight = self.patrol_in_flight();
 
         egui::ScrollArea::vertical()
             .id_salt("settings_scroll")
@@ -439,12 +440,21 @@ impl NoteApp {
                             }
                             if ui
                                 .button("立即运行巡检")
-                                .on_hover_text("随时立即运行一次只读巡检（即使定时巡检未启用）")
+                                .on_hover_text("提交一次立即巡检请求到后台调度线程并立即返回（即使定时巡检未启用也会执行）；只读、不修改 Markdown、不阻塞界面，完成后自动更新最近运行/通知")
                                 .clicked()
                             {
                                 patrol_clicked = true;
                             }
+                            if patrol_in_flight {
+                                badge(ui, "巡检进行中…（后台）", MUTED);
+                            }
                         });
+                        if patrol_in_flight {
+                            muted(
+                                ui,
+                                "已提交立即巡检：后台调度线程正在执行（只读，不阻塞界面）；完成后自动更新“最近一次巡检”和通知。",
+                            );
+                        }
                         if let Some(err) = &self.patrol_error {
                             banner(ui, err, SOFT_ERR_BG, ERR_COLOR);
                         }
@@ -622,7 +632,7 @@ impl NoteApp {
             ui.ctx().request_repaint();
         }
         if patrol_clicked {
-            self.run_patrol_now();
+            self.request_patrol_now();
             ui.ctx().request_repaint();
         }
         if let Some(choice) = save_ui_choice {

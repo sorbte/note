@@ -620,3 +620,200 @@ fn interval_schedule_does_not_fire_immediately_on_enable() {
     );
     runtime.shutdown();
 }
+
+/// Drain `PatrolCompleted` events until `wanted` have arrived or the deadline
+/// expires. Returns all completions seen.
+fn collect_completed(
+    runtime: &mut note_runtime::DesktopRuntime,
+    wanted: usize,
+    timeout: Duration,
+) -> Vec<PatrolRun> {
+    let deadline = Instant::now() + timeout;
+    let mut completed = Vec::new();
+    while Instant::now() < deadline && completed.len() < wanted {
+        for event in runtime.poll_events() {
+            if let RuntimeEvent::PatrolCompleted(run) = event {
+                completed.push(run);
+            }
+        }
+        if completed.len() < wanted {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    completed
+}
+
+#[test]
+fn request_patrol_now_is_nonblocking_and_runs_when_patrol_disabled() {
+    let env = TestEnv::new();
+    let alpha = add_review_due(&env, "Alpha");
+    let alpha_path = env.note.read_by_id(&alpha).unwrap().path;
+    let mut runtime = env.runtime();
+    assert!(
+        !runtime.settings().background.patrol.enabled,
+        "scheduled patrol is disabled by default"
+    );
+    let before = env.vault_snapshot();
+
+    // The request only flags the always-running scheduler thread and wakes it;
+    // it must not run doctor/notification/persistence on the calling thread.
+    let started = Instant::now();
+    runtime.request_patrol_now().unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(250),
+        "request_patrol_now must return without scanning, took {elapsed:?}"
+    );
+    // `recent_patrol()` is a mirror that is only refreshed by `poll_events` (or
+    // a synchronous `run_patrol_now`), so it is still empty right after the
+    // non-blocking request: the run has not been produced inline.
+    assert!(
+        runtime.recent_patrol().is_none(),
+        "request_patrol_now must not execute patrol synchronously"
+    );
+    assert!(runtime.notifications().is_empty());
+
+    // The result is delivered asynchronously through the scheduler thread and
+    // only observed via poll_events.
+    let completed = collect_completed(&mut runtime, 1, Duration::from_secs(8));
+    assert_eq!(
+        completed.len(),
+        1,
+        "scheduler executes the requested patrol"
+    );
+    let run = &completed[0];
+    assert_eq!(run.total_findings, 1);
+    assert_eq!(run.new_findings, 1);
+    assert_eq!(keys_of(run), vec![format!("review_due:{alpha_path}")]);
+    assert_eq!(
+        runtime.recent_patrol().map(|recent| recent.id.clone()),
+        Some(run.id.clone()),
+        "poll_events refreshes the recent_patrol mirror"
+    );
+    assert_eq!(runtime.notifications().len(), 1);
+    assert_eq!(
+        runtime.notifications()[0].target,
+        NavigationTarget::ReviewDue
+    );
+    assert_eq!(
+        env.vault_snapshot(),
+        before,
+        "requested patrol must not modify vault bytes"
+    );
+
+    // One request produces one run: no follow-up completion while idle.
+    std::thread::sleep(Duration::from_millis(600));
+    for event in runtime.poll_events() {
+        assert!(
+            !matches!(event, RuntimeEvent::PatrolCompleted(_)),
+            "one request must not trigger extra runs: {event:?}"
+        );
+    }
+
+    runtime.shutdown();
+    runtime.shutdown();
+    assert!(
+        runtime.request_patrol_now().is_err(),
+        "requests after shutdown are rejected"
+    );
+}
+
+#[test]
+fn request_patrol_now_coalesces_bursts_and_serializes_requests_during_a_run() {
+    let env = TestEnv::new();
+    add_review_due(&env, "Alpha");
+    let mut runtime = env.runtime();
+    assert!(!runtime.settings().background.patrol.enabled);
+    let before = env.vault_snapshot();
+
+    // Hold the vault lock so the first requested run blocks inside doctor.
+    // Requests arriving meanwhile must merge into one pending follow-up run;
+    // all runs happen serially on the scheduler thread.
+    let guard = env.note.lock().unwrap();
+    runtime.request_patrol_now().unwrap();
+    // Give the scheduler time to take the first request and block on the vault
+    // lock (lock timeout is 5s, so it is still waiting when we release).
+    std::thread::sleep(Duration::from_millis(300));
+    for _ in 0..3 {
+        runtime.request_patrol_now().unwrap();
+    }
+    drop(guard);
+
+    let completed = collect_completed(&mut runtime, 2, Duration::from_secs(8));
+    assert_eq!(
+        completed.len(),
+        2,
+        "4 requests (1 running + 3 pending) collapse to 2 serialized runs: {completed:?}"
+    );
+    assert_ne!(completed[0].id, completed[1].id);
+    for run in &completed {
+        assert_eq!(run.total_findings, 1);
+    }
+    // Dedupe semantics unchanged: the first run notifies, the follow-up run
+    // sees the same finding as already notified.
+    assert_eq!(completed[0].new_findings, 1);
+    assert_eq!(completed[1].new_findings, 0);
+    assert_eq!(runtime.notifications().len(), 1);
+    assert_eq!(
+        runtime.recent_patrol().map(|recent| recent.id.clone()),
+        Some(completed[1].id.clone())
+    );
+
+    // No further runs once the merged pending flag is consumed.
+    std::thread::sleep(Duration::from_millis(700));
+    for event in runtime.poll_events() {
+        assert!(
+            !matches!(event, RuntimeEvent::PatrolCompleted(_)),
+            "coalesced requests must not trigger extra runs: {event:?}"
+        );
+    }
+    assert_eq!(
+        env.vault_snapshot(),
+        before,
+        "requested patrol must not modify vault bytes"
+    );
+
+    runtime.shutdown();
+    assert!(runtime.request_patrol_now().is_err());
+}
+
+#[test]
+fn requested_patrol_does_not_hang_shutdown_and_no_events_follow_shutdown() {
+    let env = TestEnv::new();
+    add_review_due(&env, "Alpha");
+    let mut runtime = env.runtime();
+    runtime.request_patrol_now().unwrap();
+
+    // Shutdown joins the scheduler, waiting for an in-flight requested patrol
+    // if one already started; it must not hang indefinitely.
+    let started = Instant::now();
+    runtime.shutdown();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "shutdown waits for the in-flight patrol and returns; took {:?}",
+        started.elapsed()
+    );
+    runtime.shutdown();
+    assert!(runtime.request_patrol_now().is_err());
+    assert!(runtime.request_patrol_now().is_err());
+
+    // Drain whatever the request managed to finish before shutdown; the run
+    // happened at most once and no new events appear after the join.
+    let events = runtime.poll_events();
+    let completed: Vec<&PatrolRun> = events
+        .iter()
+        .filter_map(|event| match event {
+            RuntimeEvent::PatrolCompleted(run) => Some(run),
+            _ => None,
+        })
+        .collect();
+    assert!(completed.len() <= 1, "a single request runs at most once");
+    for run in completed {
+        assert_eq!(run.total_findings, 1);
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        runtime.poll_events().is_empty(),
+        "no background event may be queued after shutdown joined all threads"
+    );
+}

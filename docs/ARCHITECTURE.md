@@ -620,7 +620,7 @@ MCP Server 的 `instructions` 和工具描述应包含以下规则；若客户�
 - **系统托盘与通知中心**：托盘图标/菜单显示运行状态，支持打开窗口、暂停/继续通知、退出；应用内通知中心列出巡检摘要与未读项，点击可跳到对应列表（待复核、断链、索引异常等）。系统通知默认只显示摘要/数量，是否显示笔记标题由用户配置，避免锁屏泄露敏感内容。
 - **分享**：原始 Markdown 文件本身即可分享；GUI 预览页展示带时效、信任状态和核实者类型的阅读视图。单篇 HTML/PDF 导出可作为后续增强。
 
-**M3 实施说明（2026-12-18）**：`note-desktop` 已实现 `eframe`/`egui 0.38.1` 原生应用、三栏视图、反向链接、全库/邻域图谱与块引用嵌入。默认 WYSIWYG 为**块级** MVP：未编辑顶层块逐字节保留，仅被编辑的块重序列化；点击块进入编辑态时行内 Markdown 源文本可见（非原位富文本光标编辑），非编辑态按样式自绘；原始 HTML/未知块按源文本显示/编辑、不执行；图片/附件只占位不加载；嵌入支持笔记/块/标题，不支持媒体；仅 HTML 导出（写入 `<vault>/exports/<净化标题>.html`，PDF 未实现）；系统通知点击跳转未接入，应用内通知可跳转；真实窗口/原生托盘/自启/系统 Toast 未人工验收。实际验证与已知边界见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §3/§5/§7。架构中其余要求仍是目标口径，实施偏差以状态文档明确列出的边界为准。
+**M3 实施说明（2026-12-18）**：`note-desktop` 已实现 `eframe`/`egui 0.38.1` 原生应用、三栏视图、反向链接、全库/邻域图谱与块引用嵌入。默认 WYSIWYG 为**块级** MVP：未编辑顶层块逐字节保留，仅被编辑的块重序列化；点击块进入编辑态时行内 Markdown 源文本可见（非原位富文本光标编辑），非编辑态按样式自绘；原始 HTML/未知块按源文本显示/编辑、不执行；图片/附件只占位不加载；嵌入支持笔记/块/标题，不支持媒体；仅 HTML 导出（写入 `<vault>/exports/<净化标题>.html`，PDF 未实现）；系统通知点击跳转未接入，应用内通知可跳转；Windows 实机已验证真实窗口编辑/保存/退出确认/搜索/图谱/评审/设置/通知中心、原生托盘隐藏/恢复/暂停/退出、真实 Toast、自启注册/取消与模拟登录隐藏启动；Linux/macOS 原生桌面交互未人工验收。`--hidden` 除 `ViewportBuilder` 外还在首次 tick/render 对托盘可用且仍隐藏的窗口发送一次性 `ViewportCommand::Visible(false)`（托盘打开取消门控）；手动“立即运行巡检”改为非阻塞请求/调度线程事件回传。实际验证与已知边界见 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §3/§5/§7。架构中其余要求仍是目标口径，实施偏差以状态文档明确列出的边界为准。
 
 ### 8.3 编辑、冲突与索引刷新
 
@@ -701,11 +701,11 @@ crates/
 | 全文检索 | `tantivy` 0.27.x | 锁定小版本并做升级回归。 |
 | 中文分词 | `tantivy-jieba` 0.21.x（配合 `tantivy` 0.27.x） | 暂时固定使用 `tantivy-jieba`；两者依赖的 `tantivy-tokenizer-api` 0.7 已对齐，锁定版本并做升级回归。 |
 | MCP SDK | `rmcp` 3.x | 确认 stdio 与 Streamable HTTP 特性满足要求；stdio 给 `note` CLI，HTTP 路由嵌入桌面应用。 |
-| 桌面 GUI | **已锁定** `eframe`/`egui` 0.38.1（glow 后端，纯 Rust 原生窗口与自绘控件）；需 Rust 1.95+ | 无 WebView/JS；编辑器/图谱/反链/通知中心自研；已实现块级 WYSIWYG+源码、反向链接、图谱、评审/冲突/租约/设置/通知/导出；无窗口 egui 渲染测试通过，真实窗口人工验收未做。 |
-| 系统托盘/菜单 | **已锁定** `tray-icon` 0.28.0、`muda` 0.22.3 | 自绘 RGBA 图标与菜单（打开窗口、HTTP/巡检状态、暂停/续通知、退出）；Linux 默认使用 GTK3 AppIndicator，CI 安装原生库；真实托盘交互未人工验收。 |
-| 开机自启 | **已锁定** `auto-launch` 0.6.1（对应当前可执行文件 + `--hidden`） | Windows/macOS/Linux 注册与取消；仅用户显式开启；测试仅验证抽象/纯逻辑，不污染真实登录项，真实注册/登录行为未人工验收。 |
-| 系统通知 | **已锁定** `notify-rust` 4.19.0 best-effort + 应用内通知中心兜底 | 默认仅摘要/数量，可选带标题；失败记录不阻断；真实 Toast 未人工验收；通知点击跳转未接入系统后端。 |
-| 桌面内嵌 HTTP MCP | **已锁定** `axum` 0.8.9 + `axum-server` 0.9.2（`tls-rustls-ring`）+ `tokio` 1.54.2 + `rustls` 0.23；不引入 `rmcp`/`tower-http` | stateless Streamable HTTP 子集：仅 `POST /mcp` JSON；Bearer 必需、默认只读、默认 loopback、可选 PEM TLS；GET SSE/会话未实现，请求体上限 2 MiB；真实 TCP/TLS 测试通过。 |
+| 桌面 GUI | **已锁定** `eframe`/`egui` 0.38.1（glow 后端，纯 Rust 原生窗口与自绘控件）；需 Rust 1.95+ | 无 WebView/JS；编辑器/图谱/反链/通知中心自研；已实现块级 WYSIWYG+源码、反向链接、图谱、评审/冲突/租约/设置/通知/导出；无窗口 egui 渲染测试通过；Windows 实机已完成真实窗口交互/截图验收（状态文档 §3.1），Linux/macOS 原生窗口未人工验收。 |
+| 系统托盘/菜单 | **已锁定** `tray-icon` 0.28.0、`muda` 0.22.3 | 自绘 RGBA 图标与菜单（打开窗口、HTTP/巡检状态、暂停/续通知、退出）；Linux 默认使用 GTK3 AppIndicator，CI 安装原生库；Windows 实机已验证托盘图标/双击恢复/原生菜单暂停与退出（状态文档 §3.1）；Linux/macOS 真实托盘未人工验收。 |
+| 开机自启 | **已锁定** `auto-launch` 0.6.1（注册完整命令 `"<当前 exe>" --hidden --vault <绝对 vault> --cache-dir <绝对缓存根> --config-dir <绝对 config>`，不含 token） | Windows/macOS/Linux 注册与取消；仅用户显式开启；自动化测试注入 fake 后端不写真实项，另有 Windows 实机注册/取消与按注册命令模拟登录验证（状态文档 §3.1）；真实注销/重新登录与 Linux/macOS 真实平台未人工验收。 |
+| 系统通知 | **已锁定** `notify-rust` 4.19.0 best-effort + 应用内通知中心兜底 | 默认仅摘要/数量，可选带标题；失败记录不阻断；Windows 使用 notify-rust 默认已注册 PowerShell AUMID（未注册 `"note"` AUMID 会被 WinRT 静默丢弃），实机 Toast 弹出且系统归属显示 Windows PowerShell（状态文档 §3.1）；Linux/macOS 真实 Toast 未人工验收；通知点击跳转未接入系统后端。 |
+| 桌面内嵌 HTTP MCP | **已锁定** `axum` 0.8.9 + `axum-server` 0.9.2（`tls-rustls-ring`）+ `tokio` 1.54.2 + `rustls` 0.23；不引入 `rmcp`/`tower-http` | stateless Streamable HTTP 子集：仅 `POST /mcp` JSON；Bearer 必需、默认只读、默认 loopback、可选 PEM TLS；GET SSE/会话未实现，请求体上限 2 MiB；真实 TCP/TLS 测试通过；Windows 实机由真实 DSH `streamable-http` 客户端完成只读检索读取与写入评审读取闭环（状态文档 §3.1、§6.3）。 |
 | 编辑器/图谱 | 自研 Rust 组件（egui 自绘；`markdown_blocks.rs` 自研顶层块解析/序列化，未引入 `pulldown-cmark`/`syntect`） | 顶层块原始片段保留、未知语法/HTML 不执行；块级 WYSIWYG 不是逐字符富文本；图谱只是派生视图。 |
 | YAML/TOML | `serde_yaml_ng` 或 `saphyr`；`toml` | frontmatter 解析需保留未知字段；正文不走 YAML 序列化。 |
 | Markdown 解析 | `pulldown-cmark` 或 `comrak`，加上自定义的 wikilink/块 ID/块引用/嵌入解析 | 用于提取纯文本、代码块、链接、块 ID、标题锚点；不把渲染结果写回文件。 |
@@ -797,8 +797,8 @@ crates/
 | M0 | 冻结本文档；搭建 GitHub Actions 三平台 CI 骨架；准备功能验收用例（不提前做性能/检索评测调优） | 口径无阻塞；CI 能跑基础检查；功能验收用例就绪 |
 | M1 | `note-core`：Markdown 读写、frontmatter、revision、锁、时效性、信任评审与摘要失效、链接/块引用解析、反向链接/图谱、直接删除、重命名/移动、平台适配层、Tantivy 索引/对账/重建、CLI、doctor | 第 11.2 节的 2/4/5/8（并发/索引部分）/12/13 项通过；功能验收通过 |
 | M2 | MCP stdio：核心工具（search/read/create/update/verify/trust/move/delete）+ 可选任务租约 `note_lease`、stdio 默认关闭/手动开启、instructions、错误模型、客户端配置样例 | 第 11.2 节第 1/8（租约）/10/12/13 项通过；真实新会话验证“先查知识库” |
-| M3 | 纯 Rust 桌面应用（egui/eframe）：列表/搜索、自研 WYSIWYG + 源码模式、反向链接、完整图谱、块引用/嵌入、元数据与核实、信任评审、待复核/未信任视图、重命名/移动提示、直接删除、租约提示与接管、监听刷新、冲突提示、设置页与托盘 | **已实现（2026-12-18）**：`note-desktop` 纯 Rust 原生应用、`note-runtime` 后台服务；本地 237 项自动化/无头 egui 测试通过，最终代码提交 `f15511a` 的三平台 CI run `50175931589` 全部成功（Windows 237 / Ubuntu 236 / macOS 236 passed，详见状态文档 §6.1）；真实窗口/托盘人工验收与块级 WYSIWYG 等边界见状态文档 §5/§7，未做真人交互式验收前不宣称人工可用已验收 |
-| M4 | 桌面内嵌 HTTP MCP（默认关闭/默认只读/令牌/TLS 配置、托盘后台托管）、开机自启、定时通知与后台巡检、HTML 导出/分享增强 | **已实现（2026-12-18）**：HTTP 传输、令牌/只读/TLS/非 loopback 保护、`note-runtime` 设置/监听/巡检/通知/自启适配/HTML 导出、托盘集成；自动化/无头测试通过，最终代码提交 `f15511a` 的三平台 CI run `50175931589` 全部成功（Windows 237 / Ubuntu 236 / macOS 236 passed，见状态文档 §6.1）；真实系统通知/自启/托盘人工验收、手动立即巡检异步化与 HTTP 真实 AI 客户端实测未做（见状态文档 §5/§7）；功能开发收尾，不含回收站/软删除、清理辅助/内容治理或内置版本历史 |
+| M3 | 纯 Rust 桌面应用（egui/eframe）：列表/搜索、自研 WYSIWYG + 源码模式、反向链接、完整图谱、块引用/嵌入、元数据与核实、信任评审、待复核/未信任视图、重命名/移动提示、直接删除、租约提示与接管、监听刷新、冲突提示、设置页与托盘 | **已实现（2026-12-18）**：`note-desktop` 纯 Rust 原生应用、`note-runtime` 后台服务；本地 253 项自动化/无头 egui 测试通过，最终提交的三平台 CI 结果见状态文档 §6.1；Windows 实机已验证原生窗口编辑保存/退出确认/搜索/图谱/评审/设置/通知中心与托盘恢复/退出等（状态文档 §3.1），并修复自启参数、Toast AUMID、`--hidden` 窗口可见与手动巡检同步阻塞；Linux/macOS 原生桌面未人工验收；块级 WYSIWYG 等边界见状态文档 §5/§7，不宣称全部按钮/所有平台已人工验收 |
+| M4 | 桌面内嵌 HTTP MCP（默认关闭/默认只读/令牌/TLS 配置、托盘后台托管）、开机自启、定时通知与后台巡检、HTML 导出/分享增强 | **已实现（2026-12-18）**：HTTP 传输、令牌/只读/TLS/非 loopback 保护、`note-runtime` 设置/监听/巡检/通知/自启适配/HTML 导出、托盘集成；自动化/无头测试 253 项通过，最终提交的三平台 CI 结果见状态文档 §6.1；Windows 实机已验证真实 Toast（默认摘要、归属 Windows PowerShell）、自启完整参数注册/取消与隐藏启动、托盘原生菜单暂停/退出、手动“立即运行巡检”异步化，以及真实 DSH 经托管 HTTP 的只读与写入闭环（状态文档 §3.1、§5.5、§6.3）；真实注销/重新登录、Linux/macOS 原生桌面、系统通知点击跳转与物理断电等仍未完成/未验证（见状态文档 §5/§7）；功能开发收尾，不含回收站/软删除、清理辅助/内容治理或内置版本历史 |
 | M5 | 性能调优（在功能开发完成后进行）：用实际使用中积累的笔记与查询做基准/检索评测；优化索引、`tantivy-jieba`/代码 analyzer、字段权重、查询、对账与桌面内存；三平台回归 | 性能/资源目标届时按实际规模确定；调优不改变功能语义与真源模型。**边界/故障恢复（含模拟掉电）属于当前 M1/M2 功能验收，不推迟到 M5** |
 
 M1 + M2 已能实现“AI 按需写入、自主核实/评审、移动、直接删除和跨会话取用”；M3 提供纯 Rust 桌面编辑、反向链接/图谱与块引用；M4 提供手动开启的远程 HTTP MCP、开机自启、定时通知与后台巡检；M5 在功能完成后统一做性能与检索质量调优。stdio 模式不依赖桌面应用运行，HTTP 模式由桌面应用在开启后托管。

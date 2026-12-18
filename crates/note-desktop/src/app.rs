@@ -175,6 +175,66 @@ pub fn decide_exit_request(has_local_changes: bool) -> ExitRequest {
     }
 }
 
+/// One-shot gate for enforcing `--hidden` at the OS viewport level.
+///
+/// `.with_visible(false)` on `ViewportBuilder` is only a hint (on the Windows
+/// eframe backend the top-level window has still been observed to appear), so
+/// the app additionally sends `ViewportCommand::Visible(false)` once on the
+/// first tick/render of a hidden start — but only when a tray actually exists
+/// (so the window can be reopened) and the window is still supposed to be
+/// hidden. The gate is consumed on first use and cancelled when `show_window`
+/// runs, so a tray "打开窗口" is never overridden by a late hide command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HiddenStartGate {
+    pending: bool,
+}
+
+impl HiddenStartGate {
+    pub fn new(hidden: bool) -> Self {
+        Self { pending: hidden }
+    }
+
+    pub fn pending(&self) -> bool {
+        self.pending
+    }
+
+    /// Cancel the pending one-shot (the window was explicitly opened, the
+    /// startup is no longer hidden-only, or the app is exiting).
+    pub fn cancel(&mut self) {
+        self.pending = false;
+    }
+
+    /// Consume the pending one-shot. Returns true when the caller must send
+    /// `ViewportCommand::Visible(false)` now. Tray unavailable or a window that
+    /// is already logically visible must never be hidden.
+    pub fn take_hide_command(&mut self, tray_available: bool, window_hidden: bool) -> bool {
+        if !self.pending {
+            return false;
+        }
+        self.pending = false;
+        tray_available && window_hidden
+    }
+}
+
+/// Shared one-shot hidden-start visibility enforcement. Used by
+/// `NoteApp::{tick, render_ui}` and exercised directly by headless tests that
+/// inspect `FullOutput::viewport_output` commands. Returns true when a
+/// `ViewportCommand::Visible(false)` was sent.
+pub fn enforce_hidden_start_visibility(
+    ctx: &egui::Context,
+    gate: &mut HiddenStartGate,
+    tray_available: bool,
+    window_hidden: bool,
+) -> bool {
+    if gate.take_hide_command(tray_available, window_hidden) {
+        // Idempotent, sent at most once per hidden start (not every tick).
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        true
+    } else {
+        false
+    }
+}
+
 /// Per-delete-intent idempotency state. The key is minted when the confirmation
 /// UI is armed and reused for every retry (including after a failure or conflict)
 /// until the delete succeeds or the user explicitly cancels / closes the note.
@@ -291,6 +351,10 @@ pub struct NoteApp {
     pub stdio_ok: Option<String>,
     pub http_status: HttpRuntimeStatus,
     pub patrol_error: Option<String>,
+    /// When an immediate patrol request was submitted to the runtime scheduler
+    /// thread and no completion/error event has been polled yet. The indicator
+    /// is best-effort UI state (a 120s stale guard only affects the badge).
+    pub patrol_requested_at: Option<Instant>,
 
     // Dialogs
     pub new_note_open: bool,
@@ -304,6 +368,7 @@ pub struct NoteApp {
     pub tray_error: Option<String>,
     pub hidden_start: bool,
     pub window_hidden: bool,
+    pub hidden_start_gate: HiddenStartGate,
     pub explicit_exit: bool,
     pub last_external_check: Instant,
     pub last_tray_update: Instant,
@@ -431,6 +496,7 @@ impl NoteApp {
             stdio_ok: None,
             http_status: HttpRuntimeStatus::stopped(),
             patrol_error: None,
+            patrol_requested_at: None,
             new_note_open: false,
             new_note_form: NewNoteForm::fresh(),
             new_note_error: None,
@@ -440,6 +506,7 @@ impl NoteApp {
             tray_error,
             hidden_start: hidden,
             window_hidden: hidden,
+            hidden_start_gate: HiddenStartGate::new(hidden),
             explicit_exit: false,
             last_external_check: Instant::now(),
             last_tray_update: Instant::now(),
@@ -1773,32 +1840,37 @@ impl NoteApp {
         }
     }
 
-    /// Run one read-only patrol immediately.
+    /// True while an immediate patrol request is submitted and no completion /
+    /// error event has been polled yet. Purely a UI hint: it never blocks and
+    /// does not affect whether the scheduler runs the patrol.
+    pub fn patrol_in_flight(&self) -> bool {
+        self.patrol_requested_at
+            .is_some_and(|since| since.elapsed() < Duration::from_secs(120))
+    }
+
+    /// Submit an immediate read-only patrol request to the runtime's always-on
+    /// scheduler thread and return immediately. Nothing (doctor, notifications,
+    /// state persistence) runs on the UI thread here; results arrive through the
+    /// regular `poll_events()` path as `RuntimeEvent::PatrolCompleted(run)` /
+    /// `NotificationAdded` / `Error { source: "patrol" }`, which update the
+    /// status line, `runtime.recent_patrol()` and the in-app notification list.
     ///
-    /// LIMITATION: `note-runtime` only exposes the blocking
-    /// `run_patrol_now(&mut self)` entry point (no async request/join API), so
-    /// this manual trigger still executes the patrol synchronously on the UI
-    /// thread and can briefly block input on a large vault. The automatic
-    /// scheduled patrol runs on the runtime's own thread and its UI refresh is
-    /// asynchronous (worker). Moving this trigger off the UI thread requires a
-    /// runtime API change (e.g. `request_patrol_now()` returning a handle).
-    pub fn run_patrol_now(&mut self) {
+    /// The request is honored even when scheduled patrol is disabled (same as
+    /// the old synchronous trigger); repeated requests are coalesced by runtime.
+    pub fn request_patrol_now(&mut self) {
         self.patrol_error = None;
-        match self.runtime.run_patrol_now() {
-            Ok(run) => {
-                self.background_form.notifications_paused = self
-                    .runtime
-                    .settings()
-                    .background
-                    .patrol
-                    .notifications_paused;
-                self.set_status(format!("巡检完成：{}", run.summary));
-                self.poll_runtime_and_tray_quiet();
-                self.refresh_review();
+        match self.runtime.request_patrol_now() {
+            Ok(()) => {
+                self.patrol_requested_at = Some(Instant::now());
+                self.set_status(
+                    "已提交立即巡检请求：后台调度线程将执行只读巡检（不阻塞界面），完成后自动更新“最近一次巡检”和通知",
+                );
             }
             Err(err) => {
-                self.patrol_error = Some(format!("立即运行巡检失败：{err}"));
-                self.set_status(format!("立即运行巡检失败：{err}"));
+                self.patrol_requested_at = None;
+                let message = format!("立即运行巡检失败：{err}");
+                self.patrol_error = Some(message.clone());
+                self.set_status(message);
             }
         }
     }
@@ -1821,6 +1893,11 @@ impl NoteApp {
                     self.http_status = status;
                 }
                 RuntimeEvent::PatrolCompleted(run) => {
+                    // Manual requests are fulfilled here (async): clear the
+                    // in-flight hint and surface the result through the existing
+                    // status / recent_patrol mirror path.
+                    self.patrol_requested_at = None;
+                    self.patrol_error = None;
                     self.set_status(format!("后台巡检完成：{}", run.summary));
                 }
                 RuntimeEvent::NotificationAdded(notification) => {
@@ -1828,6 +1905,13 @@ impl NoteApp {
                 }
                 RuntimeEvent::Error { source, message } => {
                     self.push_error(format!("后台错误（{source}）：{message}"));
+                    if source == "patrol" {
+                        // A failed patrol cycle (manual or scheduled) emits only
+                        // an Error event, never PatrolCompleted: always clear the
+                        // in-flight hint and surface the failure in patrol UI.
+                        self.patrol_requested_at = None;
+                        self.patrol_error = Some(format!("巡检失败：{message}"));
+                    }
                     if source == "autostart" || source == "http" || source == "settings" {
                         self.settings_error = Some(message);
                     }
@@ -1958,7 +2042,22 @@ impl NoteApp {
         }
     }
 
+    /// One-shot OS-level enforcement of hidden startup. Safe to call every
+    /// tick/render: after the first call the gate is consumed, so it can never
+    /// re-hide a window opened later from the tray.
+    fn enforce_initial_hidden_visibility(&mut self, ctx: &egui::Context) {
+        enforce_hidden_start_visibility(
+            ctx,
+            &mut self.hidden_start_gate,
+            self.tray.is_some(),
+            self.window_hidden,
+        );
+    }
+
     pub fn show_window(&mut self, ctx: &egui::Context) {
+        // Cancel any still-pending initial hide first: opening from the tray
+        // must win over a late first-frame hide command.
+        self.hidden_start_gate.cancel();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -2077,6 +2176,7 @@ impl NoteApp {
     pub fn exit_app(&mut self, ctx: &egui::Context) {
         self.pending_confirm = None;
         self.pending_confirm_error = None;
+        self.hidden_start_gate.cancel();
         self.explicit_exit = true;
         self.runtime.shutdown();
         self.tray = None;
@@ -2112,6 +2212,7 @@ impl NoteApp {
                 // exit/reload prompt is dismissed.
                 self.pending_confirm = None;
                 self.pending_confirm_error = None;
+                self.hidden_start_gate.cancel();
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 self.window_hidden = true;
@@ -2133,7 +2234,18 @@ impl NoteApp {
     /// Called from `App::logic` and periodically from `ui` to keep background
     /// polling alive, including while the window is hidden.
     pub fn tick(&mut self, ctx: &egui::Context) {
+        // Must run before tray actions are polled below: if an "OpenWindow"
+        // action is processed in this same tick, its Visible(true) is queued
+        // after the one-shot hide and wins.
+        self.enforce_initial_hidden_visibility(ctx);
         self.poll_refresh_results();
+        if self
+            .patrol_requested_at
+            .is_some_and(|since| since.elapsed() >= Duration::from_secs(120))
+        {
+            // Stale UI hint only (e.g. request lost to an unexpected shutdown).
+            self.patrol_requested_at = None;
+        }
         self.poll_runtime_and_tray(ctx);
         if self.hidden_start && self.tray.is_none() {
             self.hidden_start = false;
@@ -2158,6 +2270,9 @@ impl NoteApp {
     /// Render one full frame into the root egui `Ui`. Shared by the eframe
     /// `App::ui` implementation and headless `Context::run_ui` tests.
     pub fn render_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Also enforce here for harnesses that render without calling tick();
+        // in eframe, tick() already consumed the gate so this is a no-op.
+        self.enforce_initial_hidden_visibility(ctx);
         // Apply ready worker results before drawing so fresh data shows this frame.
         self.poll_refresh_results();
         self.handle_close_request(ctx);
@@ -2198,6 +2313,11 @@ impl eframe::App for NoteApp {
 /// Build `eframe::NativeOptions`; `--hidden` starts with an invisible window
 /// (shown once the tray is available, or immediately if the tray cannot be
 /// created).
+///
+/// `with_visible(false)` alone is only a hint (the Windows backend has been
+/// observed to still show the top-level window), so `NoteApp` additionally
+/// sends one `ViewportCommand::Visible(false)` on the first tick/render when
+/// hidden startup actually has a usable tray (see `HiddenStartGate`).
 pub fn native_options(hidden: bool) -> eframe::NativeOptions {
     let viewport = egui::ViewportBuilder::default()
         .with_title("note")

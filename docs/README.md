@@ -8,8 +8,8 @@
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 架构技术文档（v1.3，M0 已冻结）：项目边界、数据模型、时效与信任、索引一致性、MCP、纯 Rust 桌面应用、后台巡检/通知、安全、测试与实施阶段。 |
 | [M0_DECISIONS.md](M0_DECISIONS.md) | M0 决策记录：冻结口径索引、依赖锁定思路、stdio MCP 实现选择、平台适配层、测试时钟与验证声明边界。 |
-| [ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md) | §11.2 A01–A17 验收映射、M0–M4 清单，以及实施后的实际自动化用例、无头 UI 结果与未人工验证项。 |
-| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | M0–M4 实施与验证状态：237 项本地测试分布、三平台 GitHub Actions CI、DeepSeek Harness 真实 AI 会话、M3/M4 已知边界与未人工验收项。 |
+| [ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md) | §11.2 A01–A17 验收映射、M0–M4 清单，以及实施后的实际自动化用例、无头 UI 结果、Windows 实机验收更新与仍未人工验证项。 |
+| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | M0–M4 实施与验证状态：253 项本地测试分布、Windows 原生窗口/托盘/Toast/自启/HTTP 实机验收与 4 个实机缺陷修复、三平台 GitHub Actions CI、DeepSeek Harness 真实 AI 会话（stdio 与 streamable-http）、已知边界与未人工验收项。 |
 | [MCP_CLIENT_SETUP.md](MCP_CLIENT_SETUP.md) | stdio 与桌面托管 HTTP MCP 的手动开启、客户端配置示例、规则模板、令牌/TLS、协议版本与错误恢复。 |
 | [M3_M4_INTERFACES.md](M3_M4_INTERFACES.md) | M3/M4 实施期内部接口契约（`note-mcp::http`、`note-runtime`、`note-desktop`）及实现结果/偏差记录。 |
 | [mcp-client-config.example.json](mcp-client-config.example.json) | MCP 客户端配置占位示例（不含真实路径或凭据）。 |

@@ -1,6 +1,6 @@
 # note — 个人 AI 知识库
 
-> **当前状态（2026-12-18）：M0–M4 已实现。** 纯 Rust 原生桌面应用 `note-desktop`（eframe/egui 0.38.1）、后台运行时 `note-runtime` 与 HTTP MCP 传输均已落地。本地 Windows 自动化测试 **237 项**通过（原 M0–M2 的 56 项 + HTTP 11 项 + note-runtime 71 项 + note-desktop 99 项），包括无窗口驱动真实 egui UI 的 headless 测试。M5（仅性能与检索调优）**未开始**。最终代码提交的 GitHub Actions 三平台 CI 全部通过（Windows 237 / Ubuntu 236 / macOS 236 passed）。真实界面/托盘/自启/系统通知的验证边界见 [实施与验证状态](docs/IMPLEMENTATION_STATUS.md) §3、§5–§7。
+> **当前状态（2026-12-18）：M0–M4 已实现并完成 Windows 实机验收。** 纯 Rust 原生桌面应用 `note-desktop`（eframe/egui 0.38.1）、后台运行时 `note-runtime` 与 HTTP MCP 传输均已落地。本地 Windows 自动化测试 **253 项**通过（原 M0–M2 的 56 项 + HTTP 11 项 + note-runtime 84 项 + note-desktop 102 项），同时实际在原生窗口中完成编辑保存/退出确认/搜索/图谱/评审/通知中心操作，实测托盘隐藏与恢复/暂停与退出、真实 Windows Toast、开机自启注册/取消与模拟登录隐藏启动，并用真实 DeepSeek Harness 经桌面托管 HTTP 完成只读检索与写入评审检索读取闭环。M5（仅性能与检索调优）**未开始**。M3/M4 最终提交的三平台 CI 结果见 [实施与验证状态](docs/IMPLEMENTATION_STATUS.md) §6.1；Linux/macOS 的真实桌面交互/托盘/Toast 未做人工验收，边界见状态文档 §3、§5–§7。
 
 `note` 是一个面向个人使用的本地知识库项目：把可复用的知识保存在普通 Markdown 文件中，让 AI 通过 MCP 在需要时检索、读取和写入；同时提供纯 Rust 原生桌面应用，用于人阅读、编辑、浏览反向链接与完整图谱，并管理知识的时效、信任和后台提醒。
 
@@ -92,7 +92,7 @@ note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 
 ### 平台与运行方式
 
-- 目标平台：Windows、Linux、macOS。核心三平台文件系统 CI 已真实验证（历史运行记录见状态文档 §6.1）；M3/M4 新增 GUI/托盘/HTTP/后台运行时后，三平台最终结果见状态文档 §6.1，桌面真实交互式窗口/托盘/自启/系统通知的人工验收仍属未验证项（详见状态文档 §5、§7）。
+- 目标平台：Windows、Linux、macOS。核心三平台文件系统 CI 已真实验证（历史运行记录见状态文档 §6.1）；M3/M4 新增 GUI/托盘/HTTP/后台运行时后，三平台最终结果见状态文档 §6.1；Windows 原生桌面/托盘/Toast/自启/HTTP 真实 DSH 已实机验收，Linux/macOS 真实桌面交互未人工验收（详见状态文档 §3.1、§5、§7）。
 - 当前运行时不依赖外部数据库、Node、Python 或 WebView；GUI、托盘、后台运行时和 HTTP 传输均为 Rust 实现。
 - 默认按需运行；后台驻留、开机自启与巡检由用户显式开启；后台能力只存在于桌面应用进程运行期间，显式退出全部停止。
 
@@ -104,7 +104,7 @@ note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 - 不做向量检索、知识图谱数据库、自动事实核查或移动端 App。
 - 不做回收站、软删除或恢复；删除是直接删除。
 - M5 未开始：不做性能基准、压力测试、检索质量调优或整体性能优化。
-- **桌面 MVP 边界**：WYSIWYG 为块级编辑（点击块进入编辑态时行内 Markdown 源文本可见；非编辑态按样式渲染；不是逐字符富文本编辑器）；图片/附件只显示占位不加载、不打开；嵌入支持笔记/块/标题，不支持媒体嵌入；同笔记标题链接不自动滚动；仅 HTML 导出，无 PDF；系统通知的真实点击跳转未接入，应用内通知点击可跳转；真实窗口/托盘/自启/系统 Toast 未做人工验收。列表/全文搜索/体检/图谱/反向链接/重建索引由后台刷新线程处理，但手动“立即运行巡检”仍同步调用阻塞的 runtime API，可能短暂阻塞界面；托盘被 OS 静默移除的极端情况无法感知。完整清单见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) §5、§7。
+- **桌面 MVP 边界**：WYSIWYG 为块级编辑（点击块进入编辑态时行内 Markdown 源文本可见；非编辑态按样式渲染；不是逐字符富文本编辑器）；图片/附件只显示占位不加载、不打开；嵌入支持笔记/块/标题，不支持媒体嵌入；同笔记标题链接不自动滚动；仅 HTML 导出，无 PDF；系统通知的真实点击跳转未接入，应用内通知点击可跳转；Windows 上的 Toast 因未注册安装包 AUMID，系统归属显示为 Windows PowerShell（标题仍为 note 巡检，正文默认仅摘要/数量）。列表/全文搜索/体检/图谱/反向链接/重建索引与手动“立即运行巡检”均走后台线程，不阻塞 UI；托盘被 OS 静默移除的极端情况无法感知。Windows 原生窗口/托盘/Toast/自启已实机验收；Linux/macOS 真实桌面交互未人工验收。完整清单见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) §5、§7。
 - **HTTP 传输边界**：当前为 stateless Streamable HTTP（不签发 `Mcp-Session-Id`，不提供 GET SSE 服务器主动流）；请求体上限 2 MiB；没有 HTTP 认证页/多租户；只面向单用户本机/受信网络，不替代公网身份网关。详见状态文档 §7。
 
 ## 技术栈与依赖
@@ -126,7 +126,7 @@ note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构技术文档（v1.3，M0 已冻结）：产品边界、数据模型、时效/信任、索引一致性、MCP、GUI、安全、测试与阶段 |
 | [docs/M0_DECISIONS.md](docs/M0_DECISIONS.md) | M0 口径冻结与实施决定（依赖、stdio MCP、平台适配、测试时钟、边界模拟） |
 | [docs/ACCEPTANCE_TESTS.md](docs/ACCEPTANCE_TESTS.md) | §11.2 的 A01–A17 验收映射、M0–M4 清单与实际自动化/未验证项 |
-| [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | M0–M4 实施与验证状态、237 项本地测试分布、三平台 CI、真实 DeepSeek Harness 证据、验收对照与已知限制 |
+| [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | M0–M4 实施与验证状态、253 项本地测试分布、Windows 实机验收与修复、三平台 CI、真实 DeepSeek Harness 证据、验收对照与已知限制 |
 | [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) | stdio 与桌面托管 HTTP MCP 手动开启、客户端配置、规则模板、协议版本、TLS 与错误恢复 |
 | [docs/M3_M4_INTERFACES.md](docs/M3_M4_INTERFACES.md) | M3/M4 实施期内部接口契约（note-mcp HTTP、note-runtime、note-desktop）与实现偏差记录 |
 | [docs/mcp-client-config.example.json](docs/mcp-client-config.example.json) | MCP 客户端配置占位示例 |
@@ -134,9 +134,9 @@ note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 
 ## 开发状态与验证
 
-- **本地验证（2026-12-18，Windows；`rustc`/`cargo 1.100.1`）**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 通过；**237 项测试通过**（核心 38、CLI 12（CLI/MCP 5 + 崩溃/故障注入 7）、MCP 17（协议 6 + HTTP 传输 11）、`note-runtime` 71、`note-desktop` 99（单元 78 + 桌面逻辑/集成 6 + 无窗口 egui 渲染 1 + 审查修复回归 14））；诊断详见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) §3。
-- **三平台 CI**：M0–M2 历史运行 `50104476882`/`50109498661` 三平台通过；M3/M4 最终代码提交 [`f15511a` 的 run 50175931589](https://github.com/sorbte/note/actions/runs/50175931589) **三平台全部 success**（Windows 237 passed / Ubuntu 236 / macOS 236；差异为 Windows 专属与 Unix 专属测试的净差 +1）。首次 M3/M4 运行 `50174176943` 在 Ubuntu Clippy 暴露 `cfg(unix)` watcher lint，修复后重跑通过；详见状态文档 §6.1。
-- **真实 AI 客户端验证**：DeepSeek Harness（`@deepseek-ai/dsh-mcp-client` stdio，真实 `deepseek-flash` 会话）实测通过检索/读取、**未点名工具时自主先调用 `note_search`**，以及 create→verify→trust→默认搜索→read 完整链路；证据与会话 ID 见状态文档 §6.2；HTTP 入口尚未用真实 AI 客户端实测。
-- **尚未完成/验证**：M5 性能与检索调优；真人交互式 GUI/原生托盘/自启/系统通知/真实浏览器打开未做人工验收（无窗口 egui 测试、逻辑/集成测试与编译已通过）；PDF 导出、附件/图片渲染、原位逐字符富文本 WYSIWYG 未实现（属后续增强或已知边界）；模拟掉电不等同物理断电测试；真实模型未单独调用 move/delete/lease。
+- **本地验证（2026-12-18，Windows；`rustc`/`cargo 1.100.1`）**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 通过；**253 项测试通过**（核心 38、CLI 12（CLI/MCP 5 + 崩溃/故障注入 7）、MCP 17（协议 6 + HTTP 传输 11）、`note-runtime` 84（单元 52 + 集成 32）、`note-desktop` 102（单元 78 + 桌面逻辑/集成 6 + 无窗口 egui 渲染 1 + 审查/实测修复回归 17））；诊断详见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) §3。
+- **Windows 实机验证**：在隔离临时 vault 上用真实 `note-desktop` 原生窗口完成编辑/保存/退出确认、搜索/图谱/评审、HTTP 启用与令牌/写入、巡检通知、托盘隐藏/恢复/暂停/退出、真实 Windows Toast、开机自启注册/取消、按注册命令模拟登录的隐藏启动（`--hidden` 真实窗口不可见后由托盘恢复）；期间发现并修复 4 个真实缺陷（自启丢失 vault/cache/config 参数、未注册 AUMID 导致 Toast 被系统静默丢弃、`--hidden` 未真正隐藏窗口、手动“立即运行巡检”同步阻塞 UI）；详见状态文档 §3.1、§5.4–§5.5。
+- **真实 AI 客户端验证**：DeepSeek Harness（`@deepseek-ai/dsh-mcp-client`，真实 `deepseek-flash`）stdio 会话验证检索/读取、**未点名工具时自主先调用 `note_search`** 与 create→verify→trust→search→read；另通过桌面托管 `streamable-http` 完成只读检索（`session-7a9b1452-09fe-4ff1-bdd0-eaf0651ae464`，回答 `beta-token`）与写入评审读取闭环（`session-27232ac9-0138-49e2-801b-55ffc9804123`，独立 CLI 核对 `id=01MA350FMTB911CXW0WYZBA009`、trusted、verified_by=ai）；详见状态文档 §6.2–§6.3。
+- **尚未完成/验证**：M5 性能与检索调优；Linux/macOS 原生桌面窗口/托盘/Toast/自启的真实桌面交互未人工验收（对应自动化/无头测试在 CI 运行）；真实外链浏览器打开、真实登出/重新登录系统、系统通知点击跳转未验证/未实现；PDF 导出、附件/图片渲染、原位逐字符富文本 WYSIWYG 未实现（属后续增强或已知边界）；模拟掉电不等同物理断电测试；真实模型未单独调用 move/delete/lease。
 
 欢迎在遵守 [AGENTS.md](AGENTS.md) 与项目文档的前提下参与贡献；提交前请确保不包含本地路径、个人信息、密钥、个人数据或临时生成物。

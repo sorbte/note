@@ -146,7 +146,8 @@ impl DesktopRuntime {
     pub fn update_settings(&mut self, settings: DesktopSettings) -> Result<DesktopSettings>; // 校验→持久化→应用（HTTP 重启/停止，自启仅值变化时应用，巡检重排）；失败不部分生效
     pub fn http_status(&self) -> HttpRuntimeStatus;
     pub fn poll_events(&mut self) -> Vec<RuntimeEvent>;
-    pub fn run_patrol_now(&mut self) -> Result<PatrolRun>;
+    pub fn run_patrol_now(&mut self) -> Result<PatrolRun>; // 同步直接运行，保留供嵌入/测试；GUI 不用它阻塞 UI
+    pub fn request_patrol_now(&mut self) -> Result<()>; // 非阻塞请求：置位并唤醒调度线程，立即返回；完成/错误经 RuntimeEvent
     pub fn recent_patrol(&self) -> Option<&PatrolRun>;
     pub fn notifications(&self) -> &[InAppNotification];
     pub fn mark_notification_read(&mut self, id: &str) -> Result<()>;
@@ -158,9 +159,9 @@ pub fn generate_bearer_token() -> String; // 足够随机、不写入日志
 pub fn export_note_html(note: &NoteService, id: &str, dest: &Path) -> Result<()>; // 读笔记/图谱；生成自包含安全 HTML（转义原文 HTML、不含脚本、不自动加载远程资源、显示时效/信任/核实者与来源链接）
 ```
 
-巡检语义见架构 §3.1/§8.2/§11.1：复用 `note_core::doctor::run_doctor` 与派生时效/信任信息；只读；按本机时区墙钟；错过的调度在下次启动/唤醒最多补跑一次；按 finding `key` 去重，只对“新出现/重新出现”的问题发通知（恢复后从已通知集合移除；持久化）；系统通知默认仅摘要/数量，`include_titles_in_notifications=true` 才含标题；`notifications_paused` 暂停系统通知同时保留应用内记录（`in_app_notifications` 控制）；最近一次运行/通知中心持久化或重建方案要稳定，测试需覆盖调度、错过补跑一次、去重、暂停、范围开关、运行后 Markdown/配置不变、通知摘要不含标题默认。系统通知平台实现可 best-effort（Linux/macOS notify-rust，Windows 可用 PowerShell Toast 或系统 API；失败不阻断巡检、在 run/event 记录错误；CI 不弹真实桌面通知，测试用 fake notifier）。文件监听用 `notify` + 防抖，忽略 `.note` 内部与缓存；`RuntimeEvent::VaultChanged` 通知 GUI 重新加载。
+巡检语义见架构 §3.1/§8.2/§11.1：复用 `note_core::doctor::run_doctor` 与派生时效/信任信息；只读；按本机时区墙钟；错过的调度在下次启动/唤醒最多补跑一次；按 finding `key` 去重，只对“新出现/重新出现”的问题发通知（恢复后从已通知集合移除；持久化）；系统通知默认仅摘要/数量，`include_titles_in_notifications=true` 才含标题；`notifications_paused` 暂停系统通知同时保留应用内记录（`in_app_notifications` 控制）；最近一次运行/通知中心持久化或重建方案要稳定，测试需覆盖调度、错过补跑一次、去重、暂停、范围开关、运行后 Markdown/配置不变、通知摘要不含标题默认。系统通知平台实现 best-effort（实际用 `notify-rust 4.19`：Linux XDG、macOS Notification Center、Windows 由其默认已注册 PowerShell AUMID 发 WinRT Toast；若设置未注册的 `"note"` AUMID，WinRT 可能返回 Ok 却静默丢弃，已在实机复现并修复；Windows 系统归属显示 “Windows PowerShell”，标题 `note 巡检`；失败不阻断巡检、在 run/event 记录错误；CI 测试用 fake notifier，Windows 实机真实 Toast 证据见状态文档 §3.1）。**手动立即运行巡检已改为非阻塞**：`request_patrol_now()` 只置 pending flag + 唤醒既有调度线程（`patrol.enabled=false` 也执行），调度线程串行/合并请求，完成 `PatrolCompleted`、新通知 `NotificationAdded`、错误 `Error{source:"patrol"}`；GUI 显示后台进行中徽标直到结果事件。`run_patrol_now` 仅保留同步 API。文件监听用 `notify` + 防抖，忽略 `.note` 内部与缓存；`RuntimeEvent::VaultChanged` 通知 GUI 重新加载。
 
-自启：用户显式切换时用 `auto-launch`（或自实现平台适配，当前可执行路径 + `--hidden`），失败返回错误并保留旧值/回滚。测试验证不实际污染本机登录启动项（仅纯函数/临时目录内容测试；Runtime 测试 autostart 默认 false）。
+自启：用户显式切换时用 `auto-launch`，注册完整命令 `"<当前 note-desktop.exe>" --hidden --vault "<绝对 vault>" --cache-dir "<绝对缓存根>" --config-dir "<绝对 config>"`（参数顺序稳定、路径绝对化/含空格转义、不含 token；`note.cache_dir` 是派生每库目录，注册时经往返校验回退到缓存根，确保重新打开同一 `cache_dir`），失败返回错误并保留旧值/回滚。自动化测试用纯函数/注入 fake 后端，不污染本机登录启动项；Windows 实机已实际注册/取消并读取注册值验证（状态文档 §3.1）。`--hidden` 在 Windows/eframe 上仅靠 `with_visible(false)` 不足：托盘可用时首次 tick/render 额外发一次性 `ViewportCommand::Visible(false)`，托盘“打开窗口”取消门控；无托盘时仍显示窗口。
 
 测试放 `crates/note-runtime/tests/` 与模块 `#[cfg(test)]`；`crates/note-runtime/Cargo.toml` 与 `src/**` 归 runtime-agent；不要改根 `Cargo.toml` 或 `crates/note-desktop`。
 
@@ -193,7 +194,7 @@ pub fn export_note_html(note: &NoteService, id: &str, dest: &Path) -> Result<()>
 ## 5. 实现结果补充与偏差（2026-12-18）
 
 - `note-mcp::http`：`HttpServerHandle` 为 `Clone + Send + Sync + Debug`，最后一个 clone drop 或 `shutdown` 都会停止并 join 线程；`HttpServerConfig` 使用手写 `Debug` 将 bearer token 显示为 `<redacted>`；请求体上限 2 MiB；stateless，不签发 `Mcp-Session-Id`、不提供 GET SSE（GET/DELETE/PUT 返回 405 + `Allow: POST`）；非 loopback 的正向 TLS 监听未做（避免暴露网卡），但 loopback TLS 真实握手与非 loopback 无 TLS 拒绝已测试。
-- `note-runtime`：除契约 API 外还导出 `with_backends(note, paths, notifier, autostart)` 用于测试注入 fake 系统通知/自启后端，以及 `render_html`、`export_note_html_path` 与各子模块；本机文件名为 `desktop-settings.toml`、`patrol-state.json`（原子写，Unix 0600）；通知仅在本轮 `new_findings > 0` 时发应用内/系统各一条（最新在前、最多 200 条），系统通知标题 `note 巡检`，默认仅摘要，`include_titles_in_notifications=true` 才追加最多 5 个新 finding 标题；`notifications_paused` 只抑制系统通知。巡检 key：`review_due:<path>`、`expired:<path>`、`trust_invalidated:<path>`、`index:unavailable`、`issue:<kind>:<path|id|global>`；普通未核实/未信任不产生 finding。`notifications()` 最新在前；`shutdown` 可能等待当前巡检完成。
-- `note-desktop`：按契约实现；`note_desktop` 是 crate 名、二进制 `note-desktop`；除 eframe 外使用 `tray-icon`/`muda`/`webbrowser`。块级 WYSIWYG 是点击块进入编辑态的 MVP 实现（编辑态行内 Markdown 源文本可见），图片/附件占位不加载，嵌入只支持笔记/块/标题，无 PDF；真实窗口/托盘/系统通知/自启未人工验收。桌面端人工核实/信任评审记 `human`，AI 来源单独展示；未保存修改保护与冲突状态机见 `session.rs`/`tests/desktop_logic.rs`。
+- `note-runtime`：除契约 API 外还导出 `with_backends(note, paths, notifier, autostart)` 用于测试注入 fake 系统通知/自启后端，以及 `render_html`、`export_note_html_path` 与各子模块；本机文件名为 `desktop-settings.toml`、`patrol-state.json`（原子写，Unix 0600）；通知仅在本轮 `new_findings > 0` 时发应用内/系统各一条（最新在前、最多 200 条），系统通知标题 `note 巡检`，默认仅摘要，`include_titles_in_notifications=true` 才追加最多 5 个新 finding 标题；`notifications_paused` 只抑制系统通知。巡检 key：`review_due:<path>`、`expired:<path>`、`trust_invalidated:<path>`、`index:unavailable`、`issue:<kind>:<path|id|global>`；普通未核实/未信任不产生 finding。`notifications()` 最新在前；`shutdown` 可能等待当前巡检完成。另有 `request_patrol_now` 非阻塞请求（返回立即、调度线程串行/合并、事件回传）与自启完整参数/缓存根往返校验；Windows 通知不设置未注册 AUMID。
+- `note-desktop`：按契约实现；`note_desktop` 是 crate 名、二进制 `note-desktop`；除 eframe 外使用 `tray-icon`/`muda`/`webbrowser`。块级 WYSIWYG 是点击块进入编辑态的 MVP 实现（编辑态行内 Markdown 源文本可见），图片/附件占位不加载，嵌入只支持笔记/块/标题，无 PDF。Windows 实机已验证真实窗口编辑/保存/退出确认/搜索/图谱/评审/设置/通知中心、原生托盘隐藏/恢复/菜单暂停与退出、真实 Toast、自启注册/取消与按注册命令模拟登录的 `--hidden` 隐藏启动/托盘恢复（状态文档 §3.1）；`--hidden` 用一次性 `ViewportCommand::Visible(false)` 门控（托盘无则显示）；GUI 手动巡检改用非阻塞 `request_patrol_now` + 事件。Linux/macOS 原生桌面、真实注销重新登录、真实外链浏览器打开与系统通知点击跳转未验证/未接入。桌面端人工核实/信任评审记 `human`，AI 来源单独展示；未保存修改保护与冲突状态机见 `session.rs`/`tests/desktop_logic.rs`。
 - 根 `Cargo.toml`：新增 workspace 成员 `note-runtime`、`note-desktop`；因 `eframe 0.38.1` 的 MSRV，`rust-version` 提升为 `1.95`（本地验证工具链 1.100.1）；新增 GUI/HTTP/运行时依赖见根 manifest 与 `Cargo.lock`；CI Ubuntu 增装 `libxcb-*`、`libxkbcommon-dev`、X11/Wayland、GTK3、`libayatana-appindicator3-dev`、`libxdo-dev` 等原生库。
 - `export_note_html(note, id, dest)`：`dest` 为完整目标文件路径（自动建父目录；若已是目录报错）；`export_note_html_path` 返回相同 dest。GUI 导出 `<vault>/exports/<净化标题>.html`，固定覆盖同 slug 文件。

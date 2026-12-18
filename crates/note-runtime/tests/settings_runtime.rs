@@ -4,6 +4,8 @@
 mod common;
 
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use common::*;
 use note_runtime::settings::PatrolSchedule;
@@ -380,4 +382,138 @@ fn shutdown_stops_scheduler_watcher_and_is_idempotent() {
     assert!(runtime.set_notifications_paused(true).is_err());
     assert!(runtime.run_patrol_now().is_err());
     assert!(runtime.poll_events().is_empty());
+}
+
+#[test]
+fn real_autostart_backend_registers_absolute_runtime_paths_and_same_cache() {
+    let env = TestEnv::new();
+    let backend = note_runtime::autostart::SystemAutostart::for_note_runtime(&env.note, &env.paths)
+        .expect("real autostart backend spec builds for test vault");
+    let spec = backend.spec();
+    assert_eq!(spec.app_name, "note");
+    assert_eq!(spec.executable, std::env::current_exe().unwrap());
+    assert_eq!(
+        spec.args,
+        vec![
+            "--hidden".to_string(),
+            "--vault".to_string(),
+            env.note.vault_root.to_string_lossy().into_owned(),
+            "--cache-dir".to_string(),
+            env.cache.to_string_lossy().into_owned(),
+            "--config-dir".to_string(),
+            env.paths.config_dir.to_string_lossy().into_owned(),
+        ],
+        "login autostart must reopen the same vault, cache root and config dir"
+    );
+    for index in [2, 4, 6] {
+        assert!(
+            Path::new(&spec.args[index]).is_absolute(),
+            "autostart argument must be absolute: {}",
+            spec.args[index]
+        );
+    }
+    assert_eq!(PathBuf::from(&spec.args[2]), env.note.vault_root);
+    assert_eq!(PathBuf::from(&spec.args[6]), env.paths.config_dir);
+
+    // `--cache-dir` is the cache *root* accepted by note-desktop
+    // (`NoteService::open_system(vault, Some(cache_root))`): reopening with the
+    // registered value must yield exactly the same final per-vault cache dir,
+    // not a doubly nested one.
+    let cache_arg = PathBuf::from(&spec.args[4]);
+    assert_eq!(cache_arg, env.cache);
+    let reopened = note_core::NoteService::open(
+        &env.note.vault_root,
+        Some(cache_arg),
+        Arc::new(note_core::clock::SystemClock),
+    )
+    .expect("reopen with registered cache root");
+    assert_eq!(
+        reopened.cache_dir, env.note.cache_dir,
+        "registered --cache-dir must resolve to the same cache directory"
+    );
+    assert_eq!(reopened.vault_root, env.note.vault_root);
+
+    // The generated command carries only paths/flags, never credentials.
+    let command = spec.windows_run_command();
+    let lower = command.to_ascii_lowercase();
+    assert!(!lower.contains("token"), "{command}");
+    assert!(!lower.contains("bearer"), "{command}");
+}
+
+#[test]
+fn autostart_spec_quotes_spaced_absolute_paths_and_never_contains_bearer_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().join("vault with space");
+    let cache = dir.path().join("cache root with space");
+    let config = dir.path().join("config dir with space");
+    note_core::NoteService::init(&vault, Some("UTC".to_string()), Some(cache.clone()))
+        .expect("init spaced vault");
+    let note = note_core::NoteService::open(
+        &vault,
+        Some(cache.clone()),
+        Arc::new(note_core::clock::SystemClock),
+    )
+    .expect("open spaced vault");
+    let paths = RuntimePaths::custom(config.clone());
+
+    // Fake backends only: no real login item is registered or modified. The
+    // token lives in local settings as usual.
+    let mut runtime = DesktopRuntime::with_backends(
+        note.clone(),
+        paths.clone(),
+        FakeNotifier::new(),
+        FakeAutostart::new(),
+    )
+    .unwrap();
+    let secret = "autostart-must-not-contain-this-bearer-token";
+    let mut settings = runtime.settings().clone();
+    settings.http.bearer_token = Some(secret.to_string());
+    runtime.update_settings(settings).unwrap();
+
+    let backend =
+        note_runtime::autostart::SystemAutostart::for_note_runtime(runtime.note(), runtime.paths())
+            .unwrap();
+    let spec = backend.spec();
+    let vault_arg = spec.args[2].clone();
+    let cache_arg = spec.args[4].clone();
+    let config_arg = spec.args[6].clone();
+    assert_eq!(PathBuf::from(&vault_arg), note.vault_root);
+    assert_eq!(PathBuf::from(&cache_arg), cache);
+    assert_eq!(PathBuf::from(&config_arg), config);
+    for arg in [&vault_arg, &cache_arg, &config_arg] {
+        assert!(Path::new(arg).is_absolute(), "not absolute: {arg}");
+    }
+    assert!(
+        vault_arg.contains(' '),
+        "fixture must exercise quoting: {vault_arg}"
+    );
+
+    let command = spec.windows_run_command();
+    assert!(
+        command.contains(&format!("--vault \"{vault_arg}\"")),
+        "{command}"
+    );
+    assert!(
+        command.contains(&format!("--cache-dir \"{cache_arg}\"")),
+        "{command}"
+    );
+    assert!(
+        command.contains(&format!("--config-dir \"{config_arg}\"")),
+        "{command}"
+    );
+    assert!(
+        !command.contains(secret),
+        "bearer token leaked into autostart command"
+    );
+    let lower = command.to_ascii_lowercase();
+    assert!(!lower.contains("token"), "{command}");
+    assert!(!lower.contains("bearer"), "{command}");
+    // Other platform launch contents also carry the runtime paths but no secret.
+    for content in [spec.linux_desktop_entry(), spec.macos_launch_agent_plist()] {
+        assert!(content.contains("--vault"));
+        assert!(content.contains("--cache-dir"));
+        assert!(content.contains("--config-dir"));
+        assert!(!content.contains(secret));
+    }
+    runtime.shutdown();
 }
