@@ -1,6 +1,6 @@
 # note — 个人 AI 知识库
 
-> **当前状态（2026-12-18）：M0–M4 已实现并完成 Windows 实机验收。** 纯 Rust 原生桌面应用 `note-desktop`（eframe/egui 0.38.1）、后台运行时 `note-runtime` 与 HTTP MCP 传输均已落地。本地 Windows 自动化测试 **253 项**通过（原 M0–M2 的 56 项 + HTTP 11 项 + note-runtime 84 项 + note-desktop 102 项），同时实际在原生窗口中完成编辑保存/退出确认/搜索/图谱/评审/通知中心操作，实测托盘隐藏与恢复/暂停与退出、真实 Windows Toast、开机自启注册/取消与模拟登录隐藏启动，并用真实 DeepSeek Harness 经桌面托管 HTTP 完成只读检索与写入评审检索读取闭环。M5（仅性能与检索调优）**未开始**。M3/M4 最终提交的三平台 CI 结果见 [实施与验证状态](docs/IMPLEMENTATION_STATUS.md) §6.1；Linux/macOS 的真实桌面交互/托盘/Toast 未做人工验收，边界见状态文档 §3、§5–§7。
+> **当前状态（2026-12-18）：M0–M4 已实现并完成 Windows 实机验收。** 纯 Rust 原生桌面应用 `note-desktop`（eframe/egui 0.38.1）、后台运行时 `note-runtime` 与 HTTP MCP 传输均已落地。本地 Windows 自动化测试 **254 项**通过（原 M0–M2 的 56 项 + HTTP 11 项 + note-runtime 85 项 + note-desktop 102 项），同时实际在原生窗口中完成编辑保存/退出确认/搜索/图谱/评审/通知中心操作，实测托盘隐藏与恢复/暂停与退出、真实 Windows Toast、开机自启注册/取消与模拟登录隐藏启动，并用真实 DeepSeek Harness 经桌面托管 HTTP 完成只读检索与写入评审检索读取闭环。M5（仅性能与检索调优）**未开始**。M3/M4 最终提交的三平台 CI 结果见 [实施与验证状态](docs/IMPLEMENTATION_STATUS.md) §6.1；Linux/macOS 的真实桌面交互/托盘/Toast 未做人工验收，边界见状态文档 §3、§5–§7。
 
 `note` 是一个面向个人使用的本地知识库项目：把可复用的知识保存在普通 Markdown 文件中，让 AI 通过 MCP 在需要时检索、读取和写入；同时提供纯 Rust 原生桌面应用，用于人阅读、编辑、浏览反向链接与完整图谱，并管理知识的时效、信任和后台提醒。
 
@@ -126,7 +126,7 @@ note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构技术文档（v1.3，M0 已冻结）：产品边界、数据模型、时效/信任、索引一致性、MCP、GUI、安全、测试与阶段 |
 | [docs/M0_DECISIONS.md](docs/M0_DECISIONS.md) | M0 口径冻结与实施决定（依赖、stdio MCP、平台适配、测试时钟、边界模拟） |
 | [docs/ACCEPTANCE_TESTS.md](docs/ACCEPTANCE_TESTS.md) | §11.2 的 A01–A17 验收映射、M0–M4 清单与实际自动化/未验证项 |
-| [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | M0–M4 实施与验证状态、253 项本地测试分布、Windows 实机验收与修复、三平台 CI、真实 DeepSeek Harness 证据、验收对照与已知限制 |
+| [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | M0–M4 实施与验证状态、254 项本地测试分布、Windows 实机验收与修复、三平台 CI、真实 DeepSeek Harness 证据、验收对照与已知限制 |
 | [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) | stdio 与桌面托管 HTTP MCP 手动开启、客户端配置、规则模板、协议版本、TLS 与错误恢复 |
 | [docs/M3_M4_INTERFACES.md](docs/M3_M4_INTERFACES.md) | M3/M4 实施期内部接口契约（note-mcp HTTP、note-runtime、note-desktop）与实现偏差记录 |
 | [docs/mcp-client-config.example.json](docs/mcp-client-config.example.json) | MCP 客户端配置占位示例 |
@@ -134,7 +134,7 @@ note --vault "<VAULT_PATH>" config set-stdio --enabled true --mode read-write
 
 ## 开发状态与验证
 
-- **本地验证（2026-12-18，Windows；`rustc`/`cargo 1.100.1`）**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 通过；**253 项测试通过**（核心 38、CLI 12（CLI/MCP 5 + 崩溃/故障注入 7）、MCP 17（协议 6 + HTTP 传输 11）、`note-runtime` 84（单元 52 + 集成 32）、`note-desktop` 102（单元 78 + 桌面逻辑/集成 6 + 无窗口 egui 渲染 1 + 审查/实测修复回归 17））；诊断详见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) §3。
+- **本地验证（2026-12-18，Windows；`rustc`/`cargo 1.100.1`）**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 通过；**254 项测试通过**（核心 38、CLI 12（CLI/MCP 5 + 崩溃/故障注入 7）、MCP 17（协议 6 + HTTP 传输 11）、`note-runtime` 85（单元 53 + 集成 32）、`note-desktop` 102（单元 78 + 桌面逻辑/集成 6 + 无窗口 egui 渲染 1 + 审查/实测修复回归 17））；诊断详见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) §3。其中 watcher 防抖突发合并用确定性 worker 通道回归，真实 OS 监听测试只要求实际收到事件，不再依赖 macOS FSEvents 的批次时序。
 - **Windows 实机验证**：在隔离临时 vault 上用真实 `note-desktop` 原生窗口完成编辑/保存/退出确认、搜索/图谱/评审、HTTP 启用与令牌/写入、巡检通知、托盘隐藏/恢复/暂停/退出、真实 Windows Toast、开机自启注册/取消、按注册命令模拟登录的隐藏启动（`--hidden` 真实窗口不可见后由托盘恢复）；期间发现并修复 4 个真实缺陷（自启丢失 vault/cache/config 参数、未注册 AUMID 导致 Toast 被系统静默丢弃、`--hidden` 未真正隐藏窗口、手动“立即运行巡检”同步阻塞 UI）；详见状态文档 §3.1、§5.4–§5.5。
 - **真实 AI 客户端验证**：DeepSeek Harness（`@deepseek-ai/dsh-mcp-client`，真实 `deepseek-flash`）stdio 会话验证检索/读取、**未点名工具时自主先调用 `note_search`** 与 create→verify→trust→search→read；另通过桌面托管 `streamable-http` 完成只读检索（`session-7a9b1452-09fe-4ff1-bdd0-eaf0651ae464`，回答 `beta-token`）与写入评审读取闭环（`session-27232ac9-0138-49e2-801b-55ffc9804123`，独立 CLI 核对 `id=01MA350FMTB911CXW0WYZBA009`、trusted、verified_by=ai）；详见状态文档 §6.2–§6.3。
 - **尚未完成/验证**：M5 性能与检索调优；Linux/macOS 原生桌面窗口/托盘/Toast/自启的真实桌面交互未人工验收（对应自动化/无头测试在 CI 运行）；真实外链浏览器打开、真实登出/重新登录系统、系统通知点击跳转未验证/未实现；PDF 导出、附件/图片渲染、原位逐字符富文本 WYSIWYG 未实现（属后续增强或已知边界）；模拟掉电不等同物理断电测试；真实模型未单独调用 move/delete/lease。

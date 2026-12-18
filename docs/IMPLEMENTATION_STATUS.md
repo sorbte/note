@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-18。对应口径：[ARCHITECTURE.md](ARCHITECTURE.md)、[M0_DECISIONS.md](M0_DECISIONS.md)、[ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md)、[M3_M4_INTERFACES.md](M3_M4_INTERFACES.md)。
 >
-> **范围声明**：已完成 M0（口径冻结、CI、验收用例映射）、M1–M2（`note-core`、`note` CLI、stdio MCP）、M3（纯 Rust 原生桌面应用 `note-desktop`）与 M4（桌面托管的 HTTP MCP、`note-runtime` 后台设置/监听/巡检/通知/自启适配、托盘集成、HTML 导出）。本地 Windows 自动化测试 **253 项**通过；M5（仅性能与检索调优）**尚未开始**。除自动化/无窗口 egui 渲染测试与三平台 CI 外，2026-12-18 还在 Windows 隔离临时 vault 上完成了**真实原生窗口**编辑/保存/退出确认/搜索/图谱/评审/设置/通知中心操作，实测托盘隐藏/恢复/暂停/退出、真实 Windows Toast、开机自启注册/取消与按注册命令模拟登录的 `--hidden` 启动，并用真实 DeepSeek Harness 经桌面托管 HTTP 完成只读检索与写入评审读取闭环。仍未人工验收/未实现：Linux/macOS 的真实桌面窗口、托盘、系统 Toast 与真实登录会话；真实外链浏览器打开；系统通知点击跳转；物理断电硬件测试；真实模型单独调用 move/delete/lease。详见 §3.1、§5、§7。
+> **范围声明**：已完成 M0（口径冻结、CI、验收用例映射）、M1–M2（`note-core`、`note` CLI、stdio MCP）、M3（纯 Rust 原生桌面应用 `note-desktop`）与 M4（桌面托管的 HTTP MCP、`note-runtime` 后台设置/监听/巡检/通知/自启适配、托盘集成、HTML 导出）。本地 Windows 自动化测试 **254 项**通过；M5（仅性能与检索调优）**尚未开始**。除自动化/无窗口 egui 渲染测试与三平台 CI 外，2026-12-18 还在 Windows 隔离临时 vault 上完成了**真实原生窗口**编辑/保存/退出确认/搜索/图谱/评审/设置/通知中心操作，实测托盘隐藏/恢复/暂停/退出、真实 Windows Toast、开机自启注册/取消与按注册命令模拟登录的 `--hidden` 启动，并用真实 DeepSeek Harness 经桌面托管 HTTP 完成只读检索与写入评审读取闭环。仍未人工验收/未实现：Linux/macOS 的真实桌面窗口、托盘、系统 Toast 与真实登录会话；真实外链浏览器打开；系统通知点击跳转；物理断电硬件测试；真实模型单独调用 move/delete/lease。详见 §3.1、§5、§7。
 
 ## 1. 已实现内容
 
@@ -53,16 +53,16 @@ cargo run -p note-desktop -- --vault "<VAULT_PATH>"
 |---|---|
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过（无告警；移除未使用 workspace 依赖后复核） |
-| `cargo test --workspace --all-targets` | **通过：253 个测试，0 失败、0 忽略** |
+| `cargo test --workspace --all-targets` | **通过：254 个测试，0 失败、0 忽略** |
 
-测试分布（Windows；共 253）：
+测试分布（Windows；共 254）：
 
 | Crate/测试 | 数量 | 覆盖概要 |
 |---|---:|---|
 | `note-core` | 38 | 存储/锁/原子替换、Markdown/模型、链接图谱、服务与 adopt、搜索/缓存对账/外部编辑、移动/删除/租约；含 2 个 Windows 专项与 1 个 Unix 专项目标。 |
 | `note-cli`：`cli_and_mcp`(5) + `crash_recovery`(7) | 12 | CLI/真实子进程 stdio、外部编辑/信任失效、租约、冲突；7 项 debug-only 模拟掉电/故障注入（临时文件、替换、模拟丢 rename、删除 pending/unlink、移动前后、索引 commit/generation 切换、租约双写失败）在新进程恢复并清理孤儿。 |
 | `note-mcp`：`protocol`(6) + `http_transport`(11) | 17 | 原 M2 协议/权限/错误；真实 TCP/TLS HTTP：401 无/错令牌、错误 scheme/篡改、只读全部写工具 READ_ONLY、写开启 create/update 与 revision 冲突、initialize 版本回退、tools/list、通知 202、未知方法/工具、GET/DELETE/PUT 405、非 /mcp 404、Content-Type 415、>2MiB 413、空 token/TLS 畸形/非 loopback 无 TLS 拒绝、rcgen 自签 HTTPS 握手、shutdown 后端口释放、与直接 core/stdio 共用 vault、6 并发写恰 1 成功。 |
-| `note-runtime` | 84 | 单元 52 + `settings_runtime` 13 + `http_hosting` 4 + `patrol_flow` 10 + `export_html` 4 + `watcher_runtime` 1：设置原子/未知字段/校验/不写 vault、令牌 Debug 脱敏、巡检只读/范围/去重/恢复重报/补跑一次/暂停/标题不泄/通知失败/持久化/调度线程、请求式手动巡检（非阻塞/合并/串行/shutdown）、真实 TCP HTTP 启停/令牌轮换/只读→写入/失败回滚/端口释放、监听防抖/忽略 `.note`/shutdown、HTML 注入转义/CSP/来源信息/精确目标路径、自启完整参数（`--hidden --vault --cache-dir --config-dir` 绝对路径/空格/无 token/缓存根往返）与 Windows 通知不设未注册 AUMID。 |
+| `note-runtime` | 85 | 单元 53 + `settings_runtime` 13 + `http_hosting` 4 + `patrol_flow` 10 + `export_html` 4 + `watcher_runtime` 1：设置原子/未知字段/校验/不写 vault、令牌 Debug 脱敏、巡检只读/范围/去重/恢复重报/补跑一次/暂停/标题不泄/通知失败/持久化/调度线程、请求式手动巡检（非阻塞/合并/串行/shutdown）、真实 TCP HTTP 启停/令牌轮换/只读→写入/失败回滚/端口释放、监听防抖（worker 突发合并确定性测试）/忽略 `.note`/shutdown、HTML 注入转义/CSP/来源信息/精确目标路径、自启完整参数（`--hidden --vault --cache-dir --config-dir` 绝对路径/空格/无 token/缓存根往返）与 Windows 通知不设未注册 AUMID。 |
 | `note-desktop`：单元 78 + `desktop_logic` 6 + `headless_ui` 1 + `review_fixes` 17 | 102 | 块解析/原样保留/未知语法与 raw HTML/任务/表格对齐/往返、源码⇄块切换；冲突/外部修改/保留副本、租约/人工保存/接管、元数据/核实/信任 human、筛选/评审/图谱偏好、设置/HTTP 状态/导出；无窗口驱动真实 `egui::Context::run_ui` 渲染 `NoteApp::render_ui` 全视图/模式/冲突/租约/设置/通知/归档；`review_fixes` 覆盖未保存保护、冲突副本保留元数据、代码围栏、删除幂等键、托盘不可用降级、跨日派生刷新、后台刷新 worker、设置草稿保留、异步手动巡检（请求立即返回、结果经 poll_events）与 `--hidden` 首次 `Visible(false)` 门控（只发一次、托盘不可用不隐藏、托盘打开取消门控）。 |
 
 - 原 M0–M2 非 Windows 差异：2 个 `#[cfg(windows)]` 锁/目录联接测试在非 Windows 跳过，7 个崩溃测试仅 `debug_assertions` 构建包含（CI 三平台 debug 均运行）；其余原 56 项分布在三平台真实运行。M3/M4 新测试的跨平台计数见 §6.1。
@@ -136,7 +136,9 @@ cargo run -p note-desktop -- --vault "<VAULT_PATH>"
 3. **`--hidden` 并未真正隐藏 OS 窗口**：旧实现仅依赖 `ViewportBuilder::with_visible(false)` 并设置内部 `window_hidden=true`，模拟登录启动时真实窗口可见（应用顶栏却显示“窗口隐藏中（托盘）”）。修复为在首次 tick/render 对“托盘可用且仍应隐藏”的窗口发送一次性 `ViewportCommand::Visible(false)`（`HiddenStartGate`；tray open/退出/关窗驻留会取消/不重复发送；无托盘时不隐藏并显示窗口）。重建后按自启命令实机启动：`winharness windows` 对进程可见窗口数为 0、HTTP 端口监听；双击托盘图标后窗口可见并保持显示。新增 2 项无头视口命令回归测试并加强原隐藏测试。
 4. **手动“立即运行巡检”阻塞 UI 线程**：旧 GUI 直接调用阻塞 `run_patrol_now`。新增非阻塞 `request_patrol_now` 入队/唤醒后台调度线程（请求立即返回、串行/合并、完成后事件回传），GUI 两处按钮改用并显示后台进行中徽标；`note-runtime` +3、`note-desktop` +1 回归测试，`headless_ui` 断言请求后 mirror 未同步更新且 worker/事件路径生效。原同步 `run_patrol_now` 保留作直接 API。
 
-修复后全量自动化测试从 237 项增加到 **253 项**（runtime 84、desktop 102）；最终提交的三平台 CI 见 §6.1。
+修复后全量自动化测试从 237 项增加到 **253 项**（runtime 84、desktop 102）；随后 macOS CI 暴露的 watcher 防抖单测时序不稳定也修复并增加确定性 worker 回归，测试总数升至 **254 项**（runtime 85、desktop 102）；最终提交的三平台 CI 见 §6.1。
+
+**watcher 防抖测试时序修复（2026-12-18，macOS CI 发现）**：文档提交 `bfc88ce` 的 run `50192948605` 中 Windows、Ubuntu 成功，而 macOS 在 `note-runtime` 的 `watcher::tests::write_inside_vault_emits_one_debounced_change` 失败（期望突发写入只产生 1 次 `VaultChanged`，FSEvents 延迟分批导致多收到 1 次）。实现按设计每批静默期防抖，但真实 OS 后端可把一个逻辑突发拆成多批迟到事件，测试不应假定底层批次。修复：真实 OS 监听测试改名为 `write_inside_vault_emits_change`，只断言能收到真实 `VaultChanged` 且无异常错误；新增不使用 OS 事件的确定性测试 `worker_coalesces_burst_into_single_debounced_event`，向 worker 通道发送同一突发 5 条路径，断言只收到一次事件且之后无追加事件。该改动不改变生产 watcher 行为，`note-runtime` 85 项、全量 254 项本地通过；最终提交的 CI 结果补记于 §6.1。
 
 ## 6. 真实 CI 与真实 AI 客户端验证记录（2026-12-18）
 
@@ -147,7 +149,8 @@ cargo run -p note-desktop -- --vault "<VAULT_PATH>"
 - **M0–M2 历史成功运行**：[CI #50104476882](https://github.com/sorbte/note/actions/runs/50104476882)，提交 `f38efaa`；Windows 55 passed / Ubuntu 53 / macOS 53，三平台全部 success。后续 `4e5ad6b`（新增第 7 项移动崩溃测试与文档）的运行 `50109498661` 也三平台全部 success：Windows 56 / Ubuntu 54 / macOS 54 passed。
 - **M3/M4 初始最终代码提交（独立审查修复后）**：[CI #50175931589](https://github.com/sorbte/note/actions/runs/50175931589)，提交 `f15511a`（含独立审查修复与 Unix watcher clippy 修复）：**Windows、Ubuntu、macOS 三个 job 全部 success**（fmt、clippy、全部测试）。实际测试数：**Windows 237 passed；Ubuntu 236 passed；macOS 236 passed；三平台 0 failed**。差异来源：原 M0–M2 的 2 个 Windows 专属锁/目录联接测试在非 Windows 跳过，而 `note-runtime` 新增 1 个 `#[cfg(unix)]` 设置文件权限专项测试在 Windows 跳过，净差为 Windows +1。
 - **M3/M4 首次运行** `50174176943`（提交 `2fbb988`）：Windows job 成功，但 Ubuntu 在 Clippy 阶段因 `watcher.rs` 的 `#[cfg(unix)]` 分支触发 `clippy::needless_bool` 失败（-D warnings），未作为通过证据；随后在 `f15511a` 将 `is_under` 的 Windows/Unix 实现按 `cfg` 拆分修复并重跑，上一条最终运行三平台全绿。此后本次文档同步提交的纯文档变更由同一 CI 工作流再次验证，最新运行见仓库 Actions 页面。
-- **实机修复后最终提交（2026-12-18）**：提交 `d62df1e`（修复与测试）+ 文档提交 `5ae6b61` 的 [run 50192220250](https://github.com/sorbte/note/actions/runs/50192220250)：**Windows、Ubuntu、macOS 三个 job 全部 success**（fmt、clippy、全部测试；三平台 0 failed）。实际测试数：**Windows 253 passed、Ubuntu 251 passed、macOS 251 passed**（非 Windows 少 2 项来自平台专属测试）；本地 Windows 253 项与 Windows CI 一致。此前同一修复代码的 run `50189990534` 在 Windows 253/Ubuntu 251 success 后，因新 push 触发更新 run、macOS 仍在排队而被取消，不作为三平台通过证据；以包含该代码的 `5ae6b61` 三平台成功运行及后续文档 HEAD 的 CI 为准。
+- **实机修复后的三平台成功运行（2026-12-18，254 项前）**：提交 `d62df1e`（修复与测试）+ 文档提交 `5ae6b61` 的 [run 50192220250](https://github.com/sorbte/note/actions/runs/50192220250)：**Windows、Ubuntu、macOS 三个 job 全部 success**（fmt、clippy、全部测试；三平台 0 failed）。实际测试数：**Windows 253 passed、Ubuntu 251 passed、macOS 251 passed**（非 Windows 少 2 项来自平台专属测试）；本地 Windows 253 项与 Windows CI 一致。此前同一修复代码的 run `50189990534` 在 Windows 253/Ubuntu 251 success 后，因新 push 触发更新 run、macOS 仍在排队而被取消，不作为三平台通过证据。
+- **文档提交暴露 macOS watcher 测试时序不稳定并修复**：文档提交 `bfc88ce` 的 [run 50192948605](https://github.com/sorbte/note/actions/runs/50192948605) 中 Windows 253 passed / Ubuntu 251 passed 均 success，macOS 在 `watcher::tests::write_inside_vault_emits_one_debounced_change` 失败（FSEvents 延迟分批，详见 §5.5）；修复测试后全量 254 项本地通过，最终提交的三平台 CI 结果待本次运行完成后补记。
 - 首次历史运行 `50100686273` 因 macOS 排队取消未作为通过证据；通过证据仅取成功完成的三平台运行。
 
 ### 6.2 DeepSeek Harness 真实 AI 客户端（stdio MCP）

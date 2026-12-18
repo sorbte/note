@@ -317,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn write_inside_vault_emits_one_debounced_change() {
+    fn write_inside_vault_emits_change() {
         let dir = tempfile::tempdir().unwrap();
         let vault = dir.path().join("vault");
         let cache = dir.path().join("cache");
@@ -335,16 +335,62 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("change event arrives");
         assert!(matches!(first, RuntimeEvent::VaultChanged), "{first:?}");
-        // Debounce: the burst above must not produce another event right away.
+        // Real OS watcher backends (notably macOS FSEvents) may deliver a
+        // single logical burst as multiple late batches; the real-backend test
+        // only requires delivery. Burst coalescing is asserted deterministically
+        // on the debounce worker below without OS event timing in the picture.
         thread::sleep(Duration::from_millis(700));
-        let mut extra = 0;
         while let Ok(event) = rx.try_recv() {
-            if matches!(event, RuntimeEvent::VaultChanged) {
-                extra += 1;
-            }
+            assert!(
+                matches!(event, RuntimeEvent::VaultChanged),
+                "unexpected event after write: {event:?}"
+            );
         }
-        assert_eq!(extra, 0, "debounced burst should produce a single event");
         handle.stop();
+    }
+
+    #[test]
+    fn worker_coalesces_burst_into_single_debounced_event() {
+        let root = std::env::temp_dir().join("note-watcher-worker-burst-vault");
+        let cache = root.join(".note-cache");
+        let rules = IgnoreRules::new(&root, &cache);
+        let note = root.join("notes").join("alpha.md");
+        let (message_tx, message_rx) = mpsc::channel::<WatchMessage>();
+        let (event_tx, event_rx) = mpsc::channel::<RuntimeEvent>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            worker_loop(
+                rules,
+                message_rx,
+                Duration::from_millis(120),
+                worker_stop,
+                move |event| {
+                    let _ = event_tx.send(event);
+                },
+            );
+        });
+
+        // Burst of relevant path messages, all inside one quiet period.
+        for _ in 0..5 {
+            message_tx
+                .send(WatchMessage::Paths(vec![note.clone()]))
+                .expect("worker receives burst");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let first = event_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("debounced event arrives");
+        assert!(matches!(first, RuntimeEvent::VaultChanged), "{first:?}");
+        // No follow-up event is generated for the already-consumed burst.
+        match event_rx.recv_timeout(Duration::from_millis(300)) {
+            Err(RecvTimeoutError::Timeout) => {}
+            other => panic!("debounced burst must emit exactly one event, got {other:?}"),
+        }
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = message_tx.send(WatchMessage::Stop);
+        thread.join().expect("watcher worker exits");
     }
 
     #[test]
