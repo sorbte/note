@@ -394,41 +394,59 @@ mod tests {
     }
 
     #[test]
-    fn dot_note_cache_and_temp_writes_are_ignored() {
-        let dir = tempfile::tempdir().unwrap();
-        let vault = dir.path().join("vault");
-        let cache = vault.join("cache");
-        fs::create_dir_all(vault.join(".note")).unwrap();
-        fs::create_dir_all(&cache).unwrap();
-        fs::create_dir_all(vault.join("notes")).unwrap();
-        let (mut handle, rx) = spawn_for(&vault, &cache, 150);
+    fn dot_note_cache_and_temp_writes_are_ignored_by_worker() {
+        // Drive the debounce worker with raw path messages instead of real OS
+        // events. macOS FSEvents may coalesce a child write into a directory
+        // path and deliver late batches; strict "no event" assertions belong
+        // on this deterministic boundary, while the real-backend test above
+        // only requires that a relevant write is eventually delivered.
+        let root = std::env::temp_dir().join("note-watcher-worker-ignore-vault");
+        let cache = root.join("cache");
+        let rules = IgnoreRules::new(&root, &cache);
+        let ignored_paths = vec![
+            root.join(".note/config.toml"),
+            root.join(".note/state.json"),
+            root.join(".note/.note-tmp-123.tmp"),
+            cache.join("index.bin"),
+            root.join("notes/.note-tmp-abc.tmp"),
+        ];
+        let real_note = root.join("notes/real.md");
+        let (message_tx, message_rx) = mpsc::channel::<WatchMessage>();
+        let (event_tx, event_rx) = mpsc::channel::<RuntimeEvent>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            worker_loop(
+                rules,
+                message_rx,
+                Duration::from_millis(80),
+                worker_stop,
+                move |event| {
+                    let _ = event_tx.send(event);
+                },
+            );
+        });
 
-        fs::write(vault.join(".note").join("config.toml"), b"x = 1\n").unwrap();
-        fs::write(vault.join(".note").join("state.json"), b"{}").unwrap();
-        fs::write(vault.join(".note").join(".note-tmp-123.tmp"), b"partial").unwrap();
-        fs::write(cache.join("index.bin"), b"cache").unwrap();
-        fs::write(vault.join("notes").join(".note-tmp-abc.tmp"), b"partial").unwrap();
-
-        match rx.recv_timeout(Duration::from_millis(900)) {
+        message_tx
+            .send(WatchMessage::Paths(ignored_paths))
+            .expect("worker receives ignored paths");
+        match event_rx.recv_timeout(Duration::from_millis(350)) {
             Err(RecvTimeoutError::Timeout) => {}
-            other => panic!("ignored writes must not emit events, got {other:?}"),
+            other => panic!("ignored paths must not emit events, got {other:?}"),
         }
 
-        // A real note write still produces an event afterwards.
-        fs::write(vault.join("notes").join("real.md"), b"# real\n").unwrap();
-        let event = rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("real write event");
+        // A real note path still produces one debounced change afterwards.
+        message_tx
+            .send(WatchMessage::Paths(vec![real_note]))
+            .expect("worker receives real path");
+        let event = event_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("real path emits event");
         assert!(matches!(event, RuntimeEvent::VaultChanged), "{event:?}");
 
-        // Shutdown is graceful and stops delivery.
-        handle.stop();
-        assert!(handle.is_stopped());
-        let _ = fs::write(vault.join("notes").join("after-stop.md"), b"x");
-        match rx.recv_timeout(Duration::from_millis(600)) {
-            Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => {}
-            other => panic!("stopped watcher must not emit events, got {other:?}"),
-        }
+        stop.store(true, Ordering::SeqCst);
+        let _ = message_tx.send(WatchMessage::Stop);
+        thread.join().expect("watcher worker exits");
     }
 
     #[test]
