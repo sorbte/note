@@ -1,6 +1,6 @@
 # M5 性能与检索调优（2026-12-19 首轮）
 
-> **状态与边界**：本轮落地了可复现的合成基准、固定检索质量门槛与首轮有测量依据的优化，本地 Windows 验证通过。**没有获得真实使用中积累的笔记与查询样本**，因此下文的绝对耗时只用于本轮前后对比，不构成对任何真实知识库的容量/延迟承诺；[ARCHITECTURE.md](ARCHITECTURE.md) §11.3 要求的真实库标定仍未完成，不把本轮称为 M5 最终验收。按用户要求，**不发布生产版本**；代码与文档正常提交并推送 GitHub Actions 运行三平台 CI（结果回写状态文档 §6.1，本文记录本地基准与边界）。
+> **状态与边界**：本轮落地了可复现的合成基准、固定检索质量门槛与首轮有测量依据的优化，本地 Windows 验证通过。**没有获得真实使用中积累的笔记与查询样本**，因此下文的绝对耗时只用于本轮前后对比，不构成对任何真实知识库的容量/延迟承诺；[ARCHITECTURE.md](ARCHITECTURE.md) §11.3 要求的真实库标定仍未完成，不把本轮称为 M5 最终验收。按用户要求，**不发布生产版本**；代码与文档正常提交并推送 GitHub Actions，最终代码提交 `e5a0a0e` 的 [run 50450483369](https://github.com/sorbte/note/actions/runs/50450483369) 三平台全绿（Windows 278 passed / macOS 277 / Ubuntu 277，0 failed；详见状态文档 §6.1）。
 
 ## 1. 范围与不变量
 
@@ -99,4 +99,4 @@ cargo run --release -p note-bench -- --notes 2000 --repeats 7 --rebuild-samples 
 - **桌面 base 仍重复读源**：列表采集（逐篇 `read_by_path`）与 doctor（独立直接扫描全部源文件）各读一轮；本轮只去掉额外对账与重复图，未改为 core 单次快照。`desktop.base_job` 仍约 1.35 s。
 - **搜索弹层仍然同步**：`ui_search.rs` 在 UI 线程调用 `search_notes`；本轮消除了二次整文件回读，但宽命中仍要等约 0.7–0.8 s（合成 2000 篇默认列表 `limit=2000` 路径）才能返回。未改候选上限、未改为后台 generation/latest-wins 搜索，输入体验仍有残余风险。旧列表的 `limit=2000` 宽命中也需要回源校验所有候选，收益主要是去掉二次读盘；为保持 `NoteListItem` 的警告与有效租约摘要，最终 `search_notes` 会生成来源警告并做一次租约目录扫描。
 - **其他桌面热点未做**：每帧派生列表/图谱 view model、空闲 900 ms 全量读当前笔记、嵌入展开每帧读盘、重复 `VaultChanged`/保存后的 base 提交均未重构；这些属于已落地的 UI 重构范围，需协调真实窗口验收后再做。
-- **未发布生产版本**：只在本地 Windows 以 release profile 跑了基准与全量测试；不发布生产版本。代码与文档正常提交并推送由 GitHub Actions 执行三平台 CI，运行结果与跨平台差异回写状态文档 §6.1。
+- **未发布生产版本，三平台 CI 已通过**：基准只在本地 Windows 以 release profile 运行，Windows 实机验收范围未扩大；不发布生产版本。最终代码提交 `e5a0a0e` 的 [三平台 CI run 50450483369](https://github.com/sorbte/note/actions/runs/50450483369) 全部 success（Windows 278 passed / macOS 277 / Ubuntu 277，0 failed）；首次 `5e3336c` 的 CI 暴露并修复了 macOS FSEvents 下真实 watcher 忽略写入测试的时序假设（见状态文档 §6.1）。仍未做真实库标定、RSS/压力测试，也不把 M5 称为最终验收。

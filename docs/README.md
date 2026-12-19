@@ -10,7 +10,7 @@
 | [M0_DECISIONS.md](M0_DECISIONS.md) | M0 决策记录：冻结口径索引、依赖锁定思路、stdio MCP 实现选择、平台适配层、测试时钟与验证声明边界。 |
 | [ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md) | §11.2 A01–A17 验收映射、M0–M4 清单，以及实施后的实际自动化用例、无头 UI 结果、Windows 实机验收更新与仍未人工验证项。 |
 | [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | M0–M4 实施与验证状态（含 M5 首轮）：M3/M4 阶段 271 项、加入 M5 首轮后当前 278 项本地测试、Windows 原生窗口/托盘/Toast/自启/HTTP 实机验收与实机缺陷修复、macOS CI watcher 防抖测试时序修复、三平台 GitHub Actions CI、DeepSeek Harness 真实 AI 会话（stdio 与 streamable-http）、已知边界与未人工验收项，§8 桌面 UI 重构/视觉审查，以及 §9 M5 性能首轮。 |
-| [M5_PERFORMANCE.md](M5_PERFORMANCE.md) | M5 首轮性能与检索调优：合成基准 `note-bench`、固定质量门槛、优化前后中位数、核心/桌面改动、278 项本地验证与剩余边界（无真实库样本、未发布生产版本；三平台 CI 见状态文档 §6.1）。 |
+| [M5_PERFORMANCE.md](M5_PERFORMANCE.md) | M5 首轮性能与检索调优：合成基准 `note-bench`、固定质量门槛、优化前后中位数、核心/桌面改动、278 项本地验证与剩余边界（无真实库样本、未发布生产版本；最终代码提交 `e5a0a0e` 的三平台 CI 全绿，见状态文档 §6.1）。 |
 | [design/note-editor/README.md](../design/note-editor/README.md) | 桌面端深色单色设计稿（交互原型、2026-12-19 原生实现同步、回写到设计图的扩展与尚未原生化差异）。 |
 | [MCP_CLIENT_SETUP.md](MCP_CLIENT_SETUP.md) | stdio 与桌面托管 HTTP MCP 的手动开启、客户端配置示例、规则模板、令牌/TLS、协议版本与错误恢复。 |
 | [M3_M4_INTERFACES.md](M3_M4_INTERFACES.md) | M3/M4 实施期内部接口契约（`note-mcp::http`、`note-runtime`、`note-desktop`）及实现结果/偏差记录。 |
