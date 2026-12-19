@@ -17,7 +17,7 @@ use ulid::Ulid;
 use crate::config::VaultConfig;
 use crate::error::{CoreError, Result, io_context};
 use crate::fault;
-use crate::links::{LinkGraph, SourceDoc, build_link_graph};
+use crate::links::{LinkGraph, SourceDoc, build_link_graph_refs};
 use crate::markdown::ParsedDocument;
 use crate::model::{NoteStatus, TrustState, assess_trust};
 use crate::platform::{atomic_replace, stat_file};
@@ -581,6 +581,7 @@ fn reconcile_current(
     let mut read_files = 0usize;
     let mut manifest_changed = false;
     let mut index_changed = false;
+    let mut graph_dirty = false;
 
     for rel in paths {
         let full = vault_root.join(&rel);
@@ -620,6 +621,7 @@ fn reconcile_current(
             if let std::collections::btree_map::Entry::Vacant(e) = graph_cache.sources.entry(rel) {
                 e.insert(build_source_doc_from_parsed(&loaded.rel, &loaded.parsed));
                 index_changed = true;
+                graph_dirty = true;
             }
             continue;
         }
@@ -627,10 +629,11 @@ fn reconcile_current(
             rel.clone(),
             stat_to_entry(stat, id, loaded.revision.clone()),
         );
-        graph_cache.sources.insert(
-            rel.clone(),
-            build_source_doc_from_parsed(&loaded.rel, &loaded.parsed),
-        );
+        let source = build_source_doc_from_parsed(&loaded.rel, &loaded.parsed);
+        if graph_cache.sources.get(&rel) != Some(&source) {
+            graph_cache.sources.insert(rel.clone(), source);
+            graph_dirty = true;
+        }
         upserts.push(build_index_doc_data(&rel, &loaded.parsed));
         manifest_changed = true;
         index_changed = true;
@@ -647,6 +650,7 @@ fn reconcile_current(
         }
         if graph_cache.sources.remove(&path).is_some() {
             index_changed = true;
+            graph_dirty = true;
         }
         deletes.push(path);
     }
@@ -674,13 +678,16 @@ fn reconcile_current(
                 CoreError::index_unavailable(format!("failed to open index writer: {err}"))
             })?;
         let fields = &opened.fields;
-        apply_index_changes(writer, fields, &upserts, &deletes)?;
-        graph_cache.graph = build_link_graph(&graph_values(&graph_cache.sources));
+        apply_index_changes(writer, fields, &upserts, &deletes, true)?;
+        if graph_dirty {
+            graph_cache.graph = build_link_graph_refs(graph_cache.sources.values());
+        }
         fault::abort_at("index:after_commit_before_manifest", &generation_dir);
     }
     // Commit order: Tantivy commit first (inside apply_index_changes), then
-    // graph.json and manifest.json via atomic replace.
-    if index_changed {
+    // graph.json (only when a graph input changed) and manifest.json via
+    // atomic replace.
+    if graph_dirty {
         let graph_bytes = serde_json::to_vec_pretty(&graph_cache)
             .map_err(|err| CoreError::internal(format!("failed to encode graph cache: {err}")))?;
         atomic_replace(&generation_dir.join("graph.json"), &graph_bytes)
@@ -707,18 +714,17 @@ fn reconcile_current(
     })
 }
 
-fn graph_values(sources: &BTreeMap<String, SourceDoc>) -> Vec<SourceDoc> {
-    sources.values().cloned().collect()
-}
-
 fn apply_index_changes(
     mut writer: IndexWriter<TantivyDocument>,
     fields: &IndexFields,
     upserts: &[IndexDocData],
     deletes: &[String],
+    replace_existing: bool,
 ) -> Result<()> {
     for data in upserts {
-        writer.delete_term(Term::from_field_text(fields.path, &data.path));
+        if replace_existing {
+            writer.delete_term(Term::from_field_text(fields.path, &data.path));
+        }
         let doc = make_document(fields, data);
         writer.add_document(doc).map_err(|err| {
             CoreError::index_unavailable(format!("failed to add document: {err}"))
@@ -774,7 +780,7 @@ fn rebuild_generation_locked(
         );
         docs.push(build_index_doc_data(rel, &loaded.parsed));
     }
-    let graph = build_link_graph(&graph_values(&sources));
+    let graph = build_link_graph_refs(sources.values());
     if let Some(parent) = cache_dir.parent() {
         let _ = parent;
     }
@@ -791,7 +797,9 @@ fn rebuild_generation_locked(
         let writer = index.writer::<TantivyDocument>(30_000_000).map_err(|err| {
             CoreError::index_unavailable(format!("failed to open index writer: {err}"))
         })?;
-        apply_index_changes(writer, &fields, &docs, &[])?;
+        // A fresh generation has no old documents, so add-only avoids a
+        // redundant delete term for every note during full rebuild.
+        apply_index_changes(writer, &fields, &docs, &[], false)?;
         let graph_cache = GraphCache {
             sources: sources.clone(),
             graph: graph.clone(),
@@ -925,9 +933,11 @@ pub(crate) fn exclude_expired_before(field: Field, today_day: i64) -> Box<dyn Qu
 pub(crate) fn top_docs_query(
     searcher: &tantivy::Searcher,
     query: &dyn Query,
-    limit: usize,
 ) -> Result<Vec<(f32, tantivy::DocAddress)>> {
-    let fetch = (searcher.num_docs() as usize).max(limit).max(1);
+    // No query can match more live documents than num_docs. Using num_docs as
+    // the collector bound is equivalent to "all matches" without letting a
+    // caller-provided limit inflate the heap allocation.
+    let fetch = (searcher.num_docs() as usize).max(1);
     searcher
         .search(query, &TopDocs::with_limit(fetch).order_by_score())
         .map_err(|err| CoreError::index_unavailable(format!("search failed: {err}")))

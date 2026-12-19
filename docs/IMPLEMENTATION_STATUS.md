@@ -1,8 +1,8 @@
-# 实施与验证状态（M0–M4）
+# 实施与验证状态（M0–M4，含 M5 首轮）
 
-> 更新日期：2026-12-18。对应口径：[ARCHITECTURE.md](ARCHITECTURE.md)、[M0_DECISIONS.md](M0_DECISIONS.md)、[ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md)、[M3_M4_INTERFACES.md](M3_M4_INTERFACES.md)。
+> 更新日期：2026-12-19（§8 桌面 UI 重构）。对应口径：[ARCHITECTURE.md](ARCHITECTURE.md)、[M0_DECISIONS.md](M0_DECISIONS.md)、[ACCEPTANCE_TESTS.md](ACCEPTANCE_TESTS.md)、[M3_M4_INTERFACES.md](M3_M4_INTERFACES.md)、[桌面设计稿](../design/note-editor/README.md)。
 >
-> **范围声明**：已完成 M0（口径冻结、CI、验收用例映射）、M1–M2（`note-core`、`note` CLI、stdio MCP）、M3（纯 Rust 原生桌面应用 `note-desktop`）与 M4（桌面托管的 HTTP MCP、`note-runtime` 后台设置/监听/巡检/通知/自启适配、托盘集成、HTML 导出）。本地 Windows 自动化测试 **254 项**通过；M5（仅性能与检索调优）**尚未开始**。除自动化/无窗口 egui 渲染测试与三平台 CI 外，2026-12-18 还在 Windows 隔离临时 vault 上完成了**真实原生窗口**编辑/保存/退出确认/搜索/图谱/评审/设置/通知中心操作，实测托盘隐藏/恢复/暂停/退出、真实 Windows Toast、开机自启注册/取消与按注册命令模拟登录的 `--hidden` 启动，并用真实 DeepSeek Harness 经桌面托管 HTTP 完成只读检索与写入评审读取闭环。仍未人工验收/未实现：Linux/macOS 的真实桌面窗口、托盘、系统 Toast 与真实登录会话；真实外链浏览器打开；系统通知点击跳转；物理断电硬件测试；真实模型单独调用 move/delete/lease。详见 §3.1、§5、§7。
+> **范围声明**：已完成 M0（口径冻结、CI、验收用例映射）、M1–M2（`note-core`、`note` CLI、stdio MCP）、M3（纯 Rust 原生桌面应用 `note-desktop`）与 M4（桌面托管的 HTTP MCP、`note-runtime` 后台设置/监听/巡检/通知/自启适配、托盘集成、HTML 导出）。M3/M4/UI 重构阶段本地 Windows 自动化测试 **271 项**通过（M3/M4 交付时 254 项；2026-12-19 桌面 UI 重构、四轮反馈修复与自由链式图谱调整后新增 17 项；历史 §3 的 254 项记录保持当时口径）；加入 M5 首轮 7 项后**当前 278 项**通过（另有 1 项 `#[cfg(unix)]` 租约路径测试不在 Windows 运行）。M5 已完成可复现合成基准、固定检索质量门槛与首轮核心/桌面热点优化（本地 278 项测试通过，详见 §9 与 [M5_PERFORMANCE.md](M5_PERFORMANCE.md)），尚无真实个人库/查询样本，不宣称 M5 最终验收；不发布生产版本，代码与文档正常提交并推送 GitHub Actions 验证（三平台结果见 §6.1）。2026-12-18 在 Windows 隔离临时 vault 上完成了**真实原生窗口**编辑/保存/退出确认/搜索/图谱/评审/设置/通知中心操作，实测托盘隐藏/恢复/暂停/退出、真实 Windows Toast、开机自启注册/取消与按注册命令模拟登录的 `--hidden` 启动，并用真实 DeepSeek Harness 经桌面托管 HTTP 完成只读检索与写入评审读取闭环。2026-12-19 依据 [桌面设计稿](../design/note-editor/README.md) 完成深色单色界面重构，并以真实 eframe 窗口截图与设计稿对照（§8）；同日第二轮按用户实窗反馈去掉重复的系统标题栏、把编辑改为连续 Live Markdown 富文本并补齐侧栏拖拽/标签右键与拖拽/筛选键盘/搜索高亮；第三轮按用户反馈把全部操作图标改为设计原稿原始 SVG 并经 `resvg` 光栅化，并移除笔记树的选中项置首重排（点击只改变高亮，同文件夹行序保持不变，见 §8.6）；第四轮按用户反馈补齐所有启用可点击控件的鼠标手型与悬停/按住反馈（见 §8.7）；第五轮按用户提供的参考星图把 3D 图谱从固定单中心 hub 改为无中心、按标签聚类的自由链式力导向布局（见 §8.8）。仍未人工验收/未实现：Linux/macOS 的真实桌面窗口、托盘、系统 Toast 与真实登录会话；真实外链浏览器打开；系统通知点击跳转；物理断电硬件测试；真实模型单独调用 move/delete/lease。详见 §3.1、§5、§7、§8。
 
 ## 1. 已实现内容
 
@@ -18,7 +18,8 @@
 | MCP stdio | `crates/note-mcp`、`note mcp` | 行分隔 JSON-RPC 2.0；`initialize`/`notifications/initialized`/`tools/list`/`tools/call`；9 个 `note_*` 工具；`instructions` 与双输出；默认关闭、`read-only`/`create-only`/`read-write`；`note_create` 拒绝 `path`，省略 `--mode` 保留已有模式。 |
 | MCP HTTP（M4） | `crates/note-mcp/src/http.rs`、`crates/note-mcp/tests/http_transport.rs` | 桌面托管的 stateless Streamable HTTP 单端点 `POST /mcp`；复用 `server::handle_message` 与全部工具/权限语义；必须 `Authorization: Bearer <token>`，常量时间比较，401 带 `WWW-Authenticate`，错误/日志不泄露令牌；请求 `200` JSON、通知/响应 `202`、GET/DELETE/其他方法 `/mcp` `405 + Allow: POST`、其他路径 `404`、坏 JSON `400`、错误 Content-Type `415`、body > 2 MiB `413`；默认只读由调用方传 `ReadOnly`，写开启传 `ReadWrite`；rustls PEM TLS；非 loopback 无 TLS 且未显式 `allow_remote_without_tls` 拒绝且不监听；`HttpServerHandle::{start,local_addr,is_running,shutdown}` 同步就绪、shutdown 等端口释放。 |
 | 后台运行时（M4） | `crates/note-runtime/src/{lib,settings,http_host,patrol,notifier,autostart,watcher,export,error}.rs` | `DesktopRuntime` facade；本机配置 `desktop-settings.toml` 与巡检状态 `patrol-state.json` 存在本机配置目录（测试可 `--config-dir`），不写 vault `.note/config.toml`；设置原子读写、未知字段保留、校验；HTTP 启动/停止/重启、失败回滚旧设置/旧服务与状态事件；文件监听防抖、忽略 `.note`/缓存、优雅关停；巡检复用 `doctor`/派生时效规则，按本机时区每日/间隔调度，错过最多补跑一次，finding key 去重、恢复后可重新通知，范围开关、暂停、最近运行、应用内通知中心；系统通知默认仅摘要/数量，`include_titles_in_notifications` 才带标题，失败不阻断运行；自启后端 `auto-launch`（当前可执行文件 + `--hidden`）；安全 HTML 导出（转义原文 HTML、CSP、不加载远程资源、显示时效/信任/核实者/来源）。 |
-| 桌面应用（M3 + M4 UI） | `crates/note-desktop/src/**`、`tests/{desktop_logic,headless_ui}.rs` | eframe/egui 0.38.1 原生应用（glow，无 WebView）。三栏 UI：列表/搜索/筛选/排序；评审视图（待复核/过期/未核实/未信任/链接与块/索引异常）；块级 WYSIWYG + 源码模式（标题/段落/列表/任务/代码/引用/表格/分隔线/链接/wikilink/块 ID/块引用与嵌入；原样保留未编辑块与未知语法/原始 HTML）；反向链接面板；全库/邻域图谱（圆形/网格、孤立/断链/标签过滤）；嵌入只读展开与缺失/环诊断；元数据/时效/核实/信任评审（人工入口 `human`，AI 来源独立展示）；保存/核实/信任/归档/移动/直接删除/纳管；冲突检测与重新加载/差异/保留副本/取消；AI 租约提示与接管；设置页（stdio 模式、HTTP 地址端口令牌写入/TLS/可信代理确认/状态错误、自启、托盘驻留、巡检时间/间隔/范围、系统/应用内通知、标题开关、暂停恢复、立即运行、最近运行）；通知中心与跳转；托盘（`tray-icon`/`muda`，RGBA 自绘）与关窗驻留/显式退出；HTML 导出到 `<vault>/exports/<净化标题>.html`；`--vault/--cache-dir/--config-dir/--hidden`。 |
+| 桌面应用（M3 + M4 UI） | `crates/note-desktop/src/**`、`tests/{desktop_logic,headless_ui}.rs` | eframe/egui 0.38.1 原生应用（glow，无 WebView）。三栏 UI：列表/搜索/筛选/排序；评审视图（待复核/过期/未核实/未信任/链接与块/索引异常）；块级 WYSIWYG + 源码模式（标题/段落/列表/任务/代码/引用/表格/分隔线/链接/wikilink/块 ID/块引用与嵌入；原样保留未编辑块与未知语法/原始 HTML）；反向链接面板；全库/邻域图谱（自由链式/网格、孤立/断链/标签过滤）；嵌入只读展开与缺失/环诊断；元数据/时效/核实/信任评审（人工入口 `human`，AI 来源独立展示）；保存/核实/信任/归档/移动/直接删除/纳管；冲突检测与重新加载/差异/保留副本/取消；AI 租约提示与接管；设置页（stdio 模式、HTTP 地址端口令牌写入/TLS/可信代理确认/状态错误、自启、托盘驻留、巡检时间/间隔/范围、系统/应用内通知、标题开关、暂停恢复、立即运行、最近运行）；通知中心与跳转；托盘（`tray-icon`/`muda`，RGBA 自绘）与关窗驻留/显式退出；HTML 导出到 `<vault>/exports/<净化标题>.html`；`--vault/--cache-dir/--config-dir/--hidden`。 |
+| 桌面 UI 重构（2026-12-19） | `crates/note-desktop/src/{ui_theme,ui_icons,ui_live_edit,ui_shell,ui_search,ui_workspace,ui_notes,ui_rich,ui_right,ui_overlays,ui_graph,ui_notifications,ui_settings}.rs`、`crates/note-desktop/assets/{icons.svg,inline_icons.svg,README.md}`、`design/note-editor/` | 「墨台」深色单色主题（色阶/系统字体族；全部操作图标为设计原稿 SVG 经 `resvg` 光栅化）；自绘 34px 顶栏（含窗口按钮与拖动）+ 一体化三标签工作区 + 分组书库（顺序稳定、点击不重排）+ 两级评审筛选（键盘可用）；720px 连续 Live Markdown 编辑/阅读纸面；右侧脉络/反向链接；真实 650ms 防抖自动保存（仅窗口应用启用，空标题/冲突/弹窗时禁用）；全幅 3D 透视自由链式星图（无固定中心节点、3D 力导向聚类、旋转/缩放/详情卡、旧筛选收纳菜单）；通知/设置/笔记信息/个人核实/信任评审/移动/删除弹窗与更多菜单；原能力通过新入口仍可达。 |
 | CI | `.github/workflows/ci.yml` | 三平台 Windows/Ubuntu/macOS fmt、clippy、test；Ubuntu 增装 eframe/tray-icon 原生库后编译整个 workspace（含 GUI crate）。 |
 
 ## 2. 使用入口
@@ -55,7 +56,7 @@ cargo run -p note-desktop -- --vault "<VAULT_PATH>"
 | `cargo clippy --workspace --all-targets -- -D warnings` | 通过（无告警；移除未使用 workspace 依赖后复核） |
 | `cargo test --workspace --all-targets` | **通过：254 个测试，0 失败、0 忽略** |
 
-测试分布（Windows；共 254）：
+测试分布（Windows；下表和 §3 其余记录为 2026-12-18 M3/M4 交付时 **254 项**的历史口径；2026-12-19 桌面 UI 重构、反馈修复及自由链式图谱调整后为 **271 项**，分布见 §8.8；§8.3 为第二轮时的 267 项、§8.7 为第四轮时的 269 项口径；加入 M5 首轮 7 项后当前为 **278 项**（另有 1 项 `#[cfg(unix)]` 测试在 Windows 跳过），分布与验证见 §9）：
 
 | Crate/测试 | 数量 | 覆盖概要 |
 |---|---:|---|
@@ -90,16 +91,16 @@ cargo run -p note-desktop -- --vault "<VAULT_PATH>"
 | A07 | 无后台能力关闭即退出、后台能力开启关窗隐藏、显式退出停止 HTTP/巡检/监听、`--hidden` 已由 **Windows 实机**验证（§3.1：Alt+F4 隐藏驻留、HTTP 端口继续监听；原生托盘双击恢复；托盘退出停止进程与端口；`--hidden` 真实窗口不可见后由托盘恢复；自启注册/取消）。真实 Linux/macOS 托盘/窗口与真实系统注销/重新登录未人工验收；stdio stdout 纯净由原测试覆盖。 |
 | A08、A09、A13、A14、A15 | 原覆盖 + M3/M4 新增：HTTP 401/只读/写入/TLS/非 loopback 拒绝/并发；运行时巡检只读/去重；桌面块往返/未编辑原文保留/原始 HTML 不执行/外链协议校验/图片不加载/嵌入环诊断/冲突不静默覆盖；三平台 CI 结果见 §6.1；Windows 实机已验证原生窗口预览/源码切换、真实保存、搜索/图谱/评审、真实 DSH HTTP 只读与写入评审检索读取（§3.1）。A13 的 Windows 共享锁部分失败与 MCP 进程层 `failed` 非空分支限制仍在；Linux/macOS 原生桌面未人工验收。 |
 | A11、A17 | A11 三平台 CI 记录见 §6.1；A17 的巡检调度/只读/去重/通知摘要/暂停/自启适配/托盘逻辑已自动化测试，并在 **Windows 实机**验证真实 Toast、自启注册/取消、按注册命令模拟登录的隐藏启动、托盘菜单暂停/恢复/退出（§3.1）。真实系统注销/重新登录、Linux/macOS 真实桌面环境、系统 Toast 点击跳转（未接入）与真实系统浏览器打开未人工验收。 |
-| A16 | 未引入性能基准/压力测试/检索调优；M5 才进行。 |
+| A16 | M5 首轮已引入可复现合成基准 `note-bench` 与固定检索质量门槛（18 项全通过），并完成核心检索/图谱缓存/桌面刷新与搜索映射的首轮优化；仍无真实库样本标定、压力测试与 RSS 采样，详见 §9 与 [M5_PERFORMANCE.md](M5_PERFORMANCE.md)。 |
 
 ## 5. M3/M4 已验证实现边界（必须如实向用户说明）
 
 ### 5.1 桌面编辑器与界面
 
-- **块级 WYSIWYG**：默认以自绘样式呈现标题/段落/列表/任务/代码/引用/表格/链接/wikilink/块 ID/行内格式与嵌入；点击块进入该块编辑态时，行内 Markdown 源文本可见（无原位富文本光标编辑）。未编辑块逐字节保留；仅被编辑的块重序列化；表格编辑保留列对齐并重建分隔行；任务勾选改写 `[ ]/[x]`。这是 MVP 的块级 WYSIWYG，不是逐字符富文本/全功能 Markdown 编辑器；源码模式可编辑整篇正文并与块模式往返。
+- **连续 Live Markdown 富文本编辑**（2026-12-19 按用户实窗反馈替换原块级编辑框）：编辑态是单一无边框 `TextEdit`，底层保留原始 Markdown 文本，`ui_live_edit.rs` 的 layouter 每次重排都重新解析：标题/段落/引用/无序与有序列表/任务项/围栏代码块/分隔线/粗体/斜体/删除线/行内代码/链接/wikilink 直接以样式显示，Markdown 标记在视觉上隐藏（光标与选区仍按原生字符索引工作）；任务方框、列表圆点、引用竖线、标题发丝线与分隔线按 galley 实测位置自绘；Ctrl+B / Ctrl+I 可包选/解包强调标记；任务框点击改写源码 `[ ]/[x]`。阅读态继续用块渲染（表格/嵌入等完整富文本）；表格与未知/原始 HTML 在编辑态尚无专用实时控件（表格保留 `|` / 分隔行源文本，HTML 以源文本显示，不执行）。源码模式仍可编辑整篇正文，并与编辑/阅读往返；仅保存时按块模型重序列化，未改内容保持原文语义。
 - **HTML/嵌入安全**：原始 HTML 与未知语法只按源文本显示/编辑，不执行；远程与本地图片都只显示占位，不自动加载、不读取附件；嵌入支持笔记/块/标题（基于已保存链接图，编辑后需保存刷新），不支持媒体嵌入；行内 `![[...]]` 仅为可点击占位，不内联展开；缺失/歧义/缺块/缺标题/嵌入环/深度上限有提示。外链仅 `http/https` 在点击后交给系统默认浏览器打开，其他 scheme 拒绝；真实外链打开未人工验收。本地链接依赖 core 解析；同笔记标题链接只状态提示不滚动；跨笔记标题/块引用打开笔记但不自动滚动到标题位置。
 - **元数据/评审/操作**：人工核实/信任评审走 human 入口，依据必填规则由 core/表单校验；AI 核实与 AI 评审始终显示为 AI。保存/核实/信任/移动/删除等遇未保存正文或元数据修改会先要求保存或放弃，避免覆盖；归档可与待保存正文/元数据一起保存为 `archived`；直接删除需界面二次确认并明确不可恢复。存在有效 AI 租约时显示到期信息，支持接管，人工保存/接管使旧 token 失效（core 验证）。保存冲突提供重新加载/查看差异/保留我的副本（另存新笔记）/取消，不静默覆盖；干净缓冲外部变更自动重载，脏缓冲不替换。
-- **列表/搜索/性能**：空搜索词通过 graph + 逐篇读取枚举全部笔记；非空搜索走 core `search`（limit 2000），未做虚拟化/增量 UI 优化；每次保存/外部事件会刷新列表/评审/图谱/反向链接（M5 再做优化）。评审视图调用 `graph + doctor`。折叠/嵌入展开每帧按需读取（无缓存）。
+- **列表/搜索/性能**：空搜索词通过 graph + 逐篇读取枚举全部笔记；非空搜索走 core `search`（桌面 `SEARCH_LIMIT = 2000`）。M5 首轮已让桌面搜索直接由核心命中映射，不再逐条二次回读，并让 base 刷新复用同一图谱（详见 §9）；仍未做列表虚拟化/增量 UI、单次快照或搜索弹层后台化，每次保存/外部事件仍会触发刷新，折叠/嵌入展开每帧按需读取（无缓存）。
 - **未纳管笔记**：无有效 frontmatter/ID 的笔记可读取展示并显示评审/导出限制；桌面提供人工“纳管（adopt）”按钮（保留原文为新笔记正文，不自动修复旧 YAML）；纳管前不能当普通笔记保存/核实/信任/移动/删除/导出。MCP 不提供纳管；真实 GUI 纳管点击未人工验收，逻辑测试覆盖。
 
 ### 5.2 托盘、后台与通知
@@ -124,7 +125,7 @@ cargo run -p note-desktop -- --vault "<VAULT_PATH>"
 - **手动“立即运行巡检”已异步化（实机测试发现后修复）**：`DesktopRuntime` 新增 `request_patrol_now(&mut self) -> Result<()>`，只把请求置位并唤醒既有后台调度线程后立即返回；调度线程串行执行并合并突发请求（`patrol.enabled=false` 时也执行），结果经 `PatrolCompleted`/`NotificationAdded`/`Error{source:"patrol"}` 事件回传，UI 以 `patrol_requested_at` 显示“巡检进行中…（后台）”直到收到结果/错误。`run_patrol_now` 保留为同步直接调用接口供测试/嵌入使用，GUI 两处“立即运行巡检”按钮均已改为 `request_patrol_now`；`note-runtime` 新增 3 项与 `note-desktop` 新增 1 项回归测试验证非阻塞、合并/串行、disabled 场景、完成/失败/关闭路径。无头 UI 测试断言请求后 mirror 尚未更新且随后经 `poll_events` 收到结果；不再有“手动巡检阻塞 UI 线程”的未完成项。
 - **托盘运行期静默失效不可完全感知**：仅在 `tray-icon`/tooltip 更新返回错误时丢弃托盘并降级；若 OS 不报错地移除图标，应用无法感知。`--hidden` 启动且初始化失败时会显示窗口；正常启动后托盘被静默移除的极端情况没有额外恢复入口，属已知边界。
 - **“保留我的副本”语义**：副本标题为本地草稿标题 + “（冲突副本）”（空标题回退磁盘标题+后缀），正文/可编辑元数据来自当前本地草稿；aliases 不在表单中编辑、沿用原笔记；副本始终 `verified=false/untrusted`，不伪造核实/信任；对 `CreateInput` 不支持的字段（如 archived/deprecated/复核/过期/`superseded_by`）在创建后经人工更新补齐，补齐失败如实返回“副本已建但元数据不完整”并保留冲突/草稿。
-- **刷新 worker 单 vault 假设**：应用生命周期内 vault 固定（`--vault` 启动）；worker 崩溃/启动失败会显式记录 `refresh_error` 并退回同步一次，不静默假装异步；空搜索词过滤在 UI 纯内存完成，全文搜索与全库读取在 worker。M5 再做真正性能优化。
+- **刷新 worker 单 vault 假设**：应用生命周期内 vault 固定（`--vault` 启动）；worker 崩溃/启动失败会显式记录 `refresh_error` 并退回同步一次，不静默假装异步；空搜索词过滤在 UI 纯内存完成，旧 `ListQuery` 的全文搜索与全库读取在 worker。M5 首轮已优化该链路与 base 图谱复用（§9）；当前新版侧栏/弹层不依赖旧 `ListQuery` 后台搜索链，搜索弹层仍在 UI 线程同步执行且只消除了二次命中回读。
 - **测试层次与实机验收范围**：自动化/CI 的 `headless_ui` 通过 `egui::Context::run_ui` 渲染多帧但 `RawInput` 不含真实鼠标键盘事件，`review_fixes` 驱动 `NoteApp` 状态机/临时 vault/runtime；它们不能替代真实窗口操作。2026-12-18 已另行在 Windows 实机用 Win32 输入/截图完成 §3.1 的交互验收（编辑/保存/退出确认/搜索/图谱/评审/设置/通知中心/托盘/Toast/自启/HTTP DSH），但未对每个按钮/每种冲突选择/真实外链打开做人工点验，也未在 Linux/macOS 原生桌面做人工验收；这些宽泛项目不宣称全部人工验收。
 
 ### 5.5 2026-12-18 实机测试发现并修复的问题
@@ -179,10 +180,119 @@ cargo run -p note-desktop -- --vault "<VAULT_PATH>"
 
 ## 7. 仍未完成 / 未人工验证
 
-- **M5 性能与检索调优未开始**：本轮未引入性能基准、压力测试、检索质量评测；`note-desktop` 每次刷新/每帧嵌入读取等按功能优先实现，未做虚拟化、增量刷新、图谱布局优化或内存调优；M5 再做实测与优化。边界/故障恢复测试已完成于当前阶段，不推迟到 M5。
+- **M5 首轮已落地但最终验收未完成**：详见 §9 与 [M5_PERFORMANCE.md](M5_PERFORMANCE.md)。已引入可复现合成基准和固定检索质量门槛并优化核心搜索/图谱/增量对账/桌面命中映射与 base 图复用；仍没有真实使用中积累的笔记与查询、峰值 RSS/压力测试；base 仍由列表与 doctor 各自读全库一次，搜索弹层仍同步执行，每帧派生列表/图谱、空闲 900 ms 当前笔记全读、嵌入每帧读盘与重复事件触发 base 等热点未处理。不发布生产版本；代码与文档正常提交并推送 GitHub Actions 三平台 CI，结果见 §6.1。边界/故障恢复测试已完成于既有阶段。
 - **真实桌面人工验收范围**：已完成 Windows 实机（§3.1）的真实窗口编辑/保存/退出确认/搜索/图谱/评审/设置/通知中心、原生托盘菜单隐藏/恢复/暂停/退出、真实 Toast、自启注册/取消与按注册命令模拟登录的隐藏启动、真实 DSH HTTP 只读/写入。仍未人工验收：Linux/macOS 原生窗口、托盘、Toast 与真实自启平台注册；真实 Windows 注销后重新登录全过程（仅按注册表完整命令启动模拟）；真实系统浏览器打开外链；真实 Toast 点击跳转（未接入系统后端，应用内通知点击可用）；未对每个按钮、全部冲突选择或每种编辑器操作逐一人工点验（由自动化/无头测试覆盖）。
 - **真实系统定时触发与登录流程未完整守候**：实机通过“立即运行巡检”触发新 finding 与 Toast；每日/间隔调度、错过多轮补跑一次由运行时单元/线程测试与无头 UI 测试验证，未实际等到墙钟 09:00 定时点；自启是真实写入/移除 Windows Run 注册项并按注册命令启动验证，未执行注销/重新登录，Linux/macOS 的 XDG/LaunchAgent 真实注册未人工验证。当前实现在无桌面/权限失败时 best-effort 记录错误，不崩溃。
 - **HTTP 真实客户端与远程绑定**：已用真实 DSH `streamable-http` 客户端在回环 HTTP 上验证只读与写入（§6.3）；其他客户端对 SSE/会话的期望未测试（本服务为无状态 JSON 子集）；非 loopback 正向 TLS 监听不在本地测试范围（避免暴露网卡）；建议先在回环/受信网络使用，远程部署前按自身环境验证 TLS 证书/防火墙/反向代理。
 - **桌面编辑器功能边界**：见 §5.1（块级 WYSIWYG、图片/附件仅占位、嵌入限制、无 PDF、无全功能富文本/CommonMark 扩展；Windows 实机已实际验证部分交互，但未逐一人工点验全部编辑器操作）。
 - **原 M0–M2 限制仍保留**：物理断电仅为调试注入模拟，不等同硬件断电；真实模型未单独调用 move/delete/lease；幂等日志不自动清理（仅 id/路径/revision/幂等键，无正文）；adopt 将旧文件全部文本保留为正文，不自动迁移旧 YAML；移动不移动附件/目录，入站链接改写跨多篇非事务；附件相对引用失效仅 doctor 报告，HTML `<img>` 等不检查；`trusted` 是质量/来源评审不是提示注入硬边界，删除“用户明确同意”是行为规则；MCP 不支持 `2026-07-28` 版本；租约双失败旧 token 暂可用需 `takeover`（已注入测试）。
 - **跨平台**：核心三平台 CI 已真实验证；M3/M4 的 Linux 原生库安装、编译与测试结果见 §6.1。Windows 专属锁/目录联接和 Unix 符号链接测试不会互相替代；大小写不敏感/Unicode 规范化等价尚无专项全量验证。真实桌面环境（显示器、托盘、通知守护进程、窗口管理器）行为 Windows 已实机验收（§3.1），Linux/macOS 未人工验收。
+
+## 8. 桌面 UI 重构与视觉审查（2026-12-19）
+
+### 8.1 改动范围
+
+按 [design/note-editor/README.md](../design/note-editor/README.md) 的深色单色「墨台」设计稿重写 `crates/note-desktop` 的呈现层，保留全部保存/冲突/评审/移动/删除/设置/通知/托盘等真实逻辑。第二轮（同日，按用户实窗截图反馈）继续去掉系统标题栏并补齐连续富文本编辑与交互。新增/重写文件：
+
+- `ui_theme.rs` / `ui_icons.rs` / `assets/`：单色色板与 egui Visuals、Windows 系统字体（Segoe UI / Microsoft YaHei，缺失时回退 egui 默认字体）、无边框填充控件、模态壳与图标系统。第三轮起 `ui_icons.rs` 不再自绘图标路径：`assets/icons.svg` 是设计 `icons.svg` 的逐字节副本，`assets/inline_icons.svg` 收集设计 HTML/JS 内联的 spark、quote、panel、plus、chevron、check 符号；`resvg`（关闭默认字体/位图特性）将对应 symbol 光栅化为白色纹理并由 `Painter::image` 按调用方颜色着色，按 context 和像素尺寸缓存（详见 §8.6）。
+- `ui_shell.rs` / `ui_search.rs` / `ui_workspace.rs`：自绘 34px 顶栏（拖动标题栏、双击最大化/还原、最小化/最大化/关闭 46px 三键、预留 148px 与设计稿一致）、浏览式标签栏（+拖拽排序、右键菜单：关闭/关闭其它/关闭右侧/新建笔记/重开、拖拽落点线与浮动 ghost）、可拖拽书库（默认 220px，180–340px，拖到 160px 以下下一帧收起，双击复位）、IDEA 式搜索弹层（标题/摘要 `LayoutJob` 关键词底色高亮）、两级评审筛选 popup（↑↓ Home End ← → Enter Esc 键盘导航与焦点返回，选中二级时自动展开）、标签管理、空白起始页和纯状态层。
+- `ui_notes.rs` / `ui_live_edit.rs` / `ui_rich.rs` / `ui_right.rs`：44px 编辑栏（编辑/阅读、核实盾牌、脉络开关、更多）、720px 居中纸面；`ui_live_edit.rs` 为连续 Live Markdown 富文本编辑（单一无边框 `TextEdit`、原始 Markdown 保留、语法标记透明隐藏、标题/段落/列表/任务/引用/代码/行内格式实时解析、自绘任务框/圆点/引用竖线/发丝线与分隔线、任务点击与 Ctrl+B/I）；阅读态用整段 `LayoutJob` 富文本排版（代码块/引用/任务/表格/原始 HTML 保留）、阅读底栏、右侧大纲/反向链接。
+- `ui_overlays.rs`：更多菜单、核实与信任 popover、468px 个人核实弹窗、540×700 笔记信息与时效、信任评审、移动、直接删除二次确认；原有未保存/冲突确认与新笔记弹窗改为同主题。
+- `ui_graph.rs`：全幅自由链式 3D 透视星图（无固定中心；按标签组锚点的 3D 力导向布局、邻域高亮、自动旋转、拖动、滚轮/±缩放、双击复位、详情卡、孤立/断链/标签过滤收纳到 `⋯`）、空态与新建笔记。
+- `ui_notifications.rs` / `ui_settings.rs`：640×640 无遮罩通知中心与 840×620 无遮罩设置弹窗，保留全部真实读写能力并把默认 AI/MCP 页面收敛为设计稿三行卡片。
+- `app.rs` / `editor.rs`：新布局装配、无边框窗口（`with_decorations(false)`，最小内尺寸 1000×640）、`overlay_return_view` 底页保留、`WorkspaceState`、标签切换/关闭/重开、空白页替换、按连通度/评审需要的启动标签选择、650ms 防抖自动保存（真实窗口启用、headless 构造禁用）、`Ctrl+K` / `Ctrl+S`；`DocumentBuffer::set_live_markdown` 在每次连续编辑后重解析块模型，使 `body()`/自动保存/源码模式/阅读态/冲突基线同源；`set_mode` 在 Preview→Wysiwyg 时刷新原始来源；原有 `View::*` 状态与 5 个 View 的 headless 循环保持可用。
+- 设计稿回写：`design/note-editor/editor.html` 增加 `#graphOptionsBtn`、`#notificationsMoreBtn` 与更多菜单原生条目（静态结构标注），`app.css`/`pages.css` 增加 `.graph-actions` / `.graph-options-btn` / `.notice-more-btn` / `.menu-separator` 并调整 `.more-menu` 至 264px；`design/note-editor/README.md` 顶部新增「原生实现同步（2026-12-19）」，旧的「原生没有标签页/自动保存/3D 图谱」表述已更正。
+
+### 8.2 已从设计稿落到原生的能力
+
+- 自绘顶栏与窗口按钮：原生窗口去掉 OS caption（不再出现额外的「note」系统标题栏），应用内 34px 顶栏即设计稿顶栏；左导航图标、标签轨与右上最小化/最大化或还原/关闭三键都在同一高度、同一深色底上；空白顶栏拖动窗口、双击切换最大化，关闭按钮走正常 `close_requested` 保护（脏缓冲确认/托盘驻留均不失灵），并预留与设计稿 `padding-right:148px` 相同的窗口按钮带。1000×640、1280×800、1440×900 均通过截图检查。
+- 多标签工作区（默认三篇相关笔记；链接图谱与空标签页共用标签栏；`＋` 建空标签页；标签管理：新建笔记/逐项关闭/新建空标签页/关闭其它/重新打开已关闭；关闭活动标签回退相邻标签，关闭全部后自动补空标签页；图谱标签不重复、空标签激活图谱原位替换）；切换/关闭前先保存有效改动，空标题或冲突时保留当前标签与缓冲。
+- 本轮新增：标签拖拽排序（自定义标签条命中、插入索引、落点线、drag ghost，释放重排工作区标签数组）；标签右键菜单（关闭标签页 / 关闭其它标签页 / 关闭右侧标签页 / 新建笔记 / 重新打开已关闭的标签页；不可用项置灰）；左栏拖拽调宽（180–340px）、继续向左拖过阈值收起、双击复位 220px；筛选 popup 键盘导航（↑↓、Home/End、→ 进入二级、← 收起二级、二级 Esc 只收二级、主层 Esc 关闭、Enter 选择）；搜索结果标题/摘要中的查询词已用半透明底色高亮。顶部与左栏的已有收起/展开、标签管理、树筛选保留。
+- 连续 Live Markdown 富文本编辑（编辑模式下不再有「编辑中 / 完成 / 还原此块 / 标题级别」块框）：标题、正文、粗体、斜体、删除线、行内代码、链接、wikilink、无序/有序列表、任务项、引用、围栏代码块与分隔线随每次输入实时解析渲染；Markdown 语法标记在视觉层隐藏但仍属于底层原生可编辑文本；任务方框可点击勾选、Ctrl+B / Ctrl+I 切换包选强调；空行按前后块类型给不同行高以贴近阅读态节奏。标题仍是独立的无边框大字号输入框。阅读态保留原块渲染（含表格、嵌入与链接点击）。
+- 650ms 防抖自动保存（`NoteApp::auto_save_enabled` 只在真实窗口构造启用，`new_headless*` 为 false 以保持既有确定性保存测试；空标题显示「填写标题后自动保存」、冲突/弹窗时不写；保存成功静默清掉 toast，不打断当前连续编辑/光标；设计稿中 600ms 后模拟 360ms「正在保存到本地…」过渡态未照搬，底栏显示「正在自动保存… / 已保存到本地」）。
+- 两级「筛选笔记」popup（200px 主层 + 186px 右侧二级；仅显示评审同步勾选；真实计数由当前 vault 计算，演示数据为全部 7 / 评审 3 / 待复核 2 / 断链 1；树过滤/空态/筛选时分组自动展开；Esc 与外部点击关闭）；当前焦点通过键盘高亮与行 hover 同步展示。
+- 3D 星图、文档排版、核实/信息/信任/移动/删除、通知与设置弹窗、空白页与底栏，详见 8.1；设计稿的 4 屏 × 2 尺寸原型已回写扩展入口并通过设计工作台检查；通知/设置覆盖时底层选中笔记的行高亮与排序现在保持。
+
+### 8.3 实际验证
+
+- 代码检查（Windows，`rustc/cargo 1.100.1`，2026-12-19）：
+  - `cargo fmt --all -- --check` 通过；
+  - `cargo clippy --workspace --all-targets -- -D warnings` 通过；
+  - `cargo test --workspace --all-targets` 通过：**267 passed、0 failed、0 ignored**。其中 `note-desktop` 115（单元 91，含 `ui_workspace` 3 项、`ui_graph` 5 项、`ui_live_edit` 3 项与 `ui_icons` 2 项；桌面逻辑/集成 6；headless UI 1；review_fixes 17），原 M0–M2 56、HTTP 11、runtime 85 不变。历史 §3 的 2026-12-18 记录仍为 254；首轮 UI 重构新增 8 项，本轮新增 3 项。
+- 原生视觉审查（真实 eframe 窗口，非无头 mock）：临时 `examples/ui_capture.rs` 构造真实 `NoteApp`，等待后台刷新完成后进入各状态，通过 `ViewportCommand::Screenshot` 输出 PNG 到 ignored 的 `target/ui-qa/`（首轮）与 `target/ui-qa-v2/`（本轮；目录都是本地验收产物，不进版本库）。首轮已逐张检查编辑/阅读/3D 图谱/通知/设置/筛选/搜索/更多/空标签/信息/核实/信任/移动/删除；本轮重新检查 `editor.png`（连续 Live 编辑，语法隐藏、标题/任务/引用正常、无块编辑控件）、`read.png`、`graph.png`、`notifications.png`、`settings.png`、`filter-selected.png`（二级分类选中）、`search.png`（查询「可信」时摘要出现浅底高亮）、`tab-context.png`（右键菜单布局与禁用项）、`resized.png`（300px 书库、纸面居中与顶栏随动）、`editor-1280.png`、`editor-1000.png`；`live.png` 为本轮最初的富文本混合语法样本（加粗/斜体/行内代码/wikilink/任务/列表/引用/代码块）。自绘顶栏的最小化/最大化/关闭三键在 1440、1280、1000 宽都未与标签控件/标题重叠；1280×800 与 1000×640 纸面列仍在视口内。`compare_design` 首轮对 `final-editor.png` 对 `editor.html` 给出逐像素差 **7.5%**（前次 8.2%），文字带多数在 0–3px、个别 5px，主要是 CJK 字形栅格/抗锯齿；本轮是连续 Live 编辑表面，未重跑同一像素指标，不宣称逐像素一致。最终二进制实际启动后，Win32 `GetWindowRect` 与 `GetClientRect` 均为 1440×900（无为 OS 标题栏保留的非客户区高度）；按窗口矩形抓取的实际桌面图 `live-desktop-window.png` 显示顶部只有自绘顶栏与三枚窗口按钮，没有旧版额外的「note」系统标题栏。
+- 设计稿检查：首轮修改 `editor.html`/`app.css`/`pages.css` 后，设计工作台 `look_design` 1440×900 四屏与 `check_design` 4 屏 × 1440×900/1280×800 返回无发现（页面高度等于视口、弹窗/标题栏无遮挡、可滚区域余量为正）；本轮设计稿文件未再改，故不重复该检查。
+- 行为测试范围与限制：除全量自动化外，本轮新增 3 项 `ui_live_edit` 单元测试全部通过：Markdown LayoutJob 保留原始字符/Task 与标题规则装饰提取、Ctrl+B/I 包选与解包（含选区映射）、缩进任务框切换字符索引。通知/图谱/设置的首轮无头交互与所有既有 headless 渲染仍通过。**未完成**：本轮新增的窗口拖动/最大化/关闭按钮、标签拖拽排序与右键菜单、书栏拖拽与过阈值收起、筛选键盘、搜索高亮、实时编辑的逐键键入/IME/任务点击/Ctrl+B/I 没有做真实键鼠或人工点击录制；它们经编译、代码审查、临时真实 eframe 窗口截图（部分状态直接注入 workspace 字段）及局部单测验证，仍在真实交互层存在残余风险。本轮也曾实际启动应用窗口供用户查看；用户截图暴露的重复系统标题栏与块编辑控件是驱动本轮修正的直接实窗证据。
+
+### 8.4 明确未在原生化中逐项实现的设计稿能力
+
+- 自定义悬浮细滚动条（滚动/悬停出现、宽 4→6px、拖动滑块、轨道点击）；原生滚动区域使用 `ScrollBarVisibility::AlwaysHidden`，滚轮滚动可用，不绘制覆盖式滑块。
+- 左栏拖拽超限的连续视觉反馈：设计稿在意图宽度 <156px 时仍把视觉宽度停在 180px、整体降到 50% 明度并提示「松开以隐藏左栏」，松开才隐藏；原生是拖到请求宽度 <160px 时下一帧直接收起（无 50% 调光/提示），且没有分隔条的键盘焦点环、←/→/Home/End/Enter 调整。拖拽调宽、双击复位、顶栏收起/展开按钮保留。
+- 筛选二级约 180ms 指针离开延迟未实现（指针离开父级/二级立即收起；键盘 ←/Esc 与自动展开已实现）；标签栏在极窄宽度下仍是按需压缩 + 滚轮横向偏移，没有完整的标签管理横向滚动条。
+- 按标签/kind/状态/时效/信任的高级筛选与多种排序仍由 `ListQuery` 状态/逻辑保留，新版左栏默认只呈现两级评审筛选。
+- 连续编辑态的表格没有实时控件：仍显示原始 Markdown 竖线/分隔行源文本，阅读态才完整渲染表格；图片/嵌入在编辑态是隐藏语法后的占位文本；没有原生 per-character 富文本数据模型，复制/选区底层仍是 Markdown 源码（选区高亮在隐藏标记处可能跨过极小宽度字形）。
+- 设计稿模拟 360ms「正在保存到本地…」过渡状态；原生一次保存立即完成。650ms 防抖定时器已接入真实窗口路径并由代码审查确认（空标题/冲突/弹窗时禁用），但未在真实桌面窗口内实际键入录屏验证其延时与清 toast；headless 测试保持 `auto_save_enabled=false`，原有显式保存断言不覆盖该定时器。
+- 搜索弹层的实时查询在 UI 调用线程同步执行；M5 首轮已使 `search_notes` 直接复用核心已回源校验的命中、不再逐条 `read_by_path`（合成 2000 篇宽命中约 1.32→0.71 s），但宽命中仍会阻塞输入约 0.7 s，超大 vault 或冷索引首次对账时卡顿风险仍在，尚未后台化/防抖/取消旧请求（见 [M5_PERFORMANCE.md](M5_PERFORMANCE.md) §6）。
+- 原生窗口为无边框样式，未单独验证 Windows 11 Snap Layout 悬停/贴靠边缘调整大小、高 DPI 多屏移动、窗口最大化后还原的精确内边距；窗口按钮中关闭走正常保护路径，最小化/最大化/拖动在截图层不可视，仅代码路径确认，仍需真实键鼠回归。
+
+### 8.5 文件与卫生
+
+- 临时 `examples/ui_capture.rs` 与 `Cargo.toml` 的 `png` dev-dependency 仅用于截图验证，已从最终工作树再次删除；`Cargo.toml` 仅保留正式新增的 `resvg`，`Cargo.lock` 随其传递依赖更新（`png` 只是 tiny-skia 的传递依赖，不在 note-desktop 的直接 dev-dependencies 中）。`target/ui-qa/`、`target/ui-qa-v2/`、`target/ui-qa-v3/`、`target/ui-fixture-vault/`、`target/ui-cache/`、`target/ui-config-*` 均为 `.gitignore` 覆盖的临时产物，不提交。
+- 本轮无 git commit/push；Git 状态含 `crates/note-desktop/Cargo.toml`、`Cargo.lock`、`src/{app,editor,lib}.rs`、`ui_{graph,notes,notifications,right,search,settings,shell,widgets}.rs`、新增 `ui_{theme,icons,workspace,rich,overlays}.rs` 与 `ui_live_edit.rs`、新增 `crates/note-desktop/assets/{icons.svg,inline_icons.svg,README.md}`、`design/`（含同步说明与 HTML/CSS 回写）以及 `README.md`/`docs/` 文档更新。最终改动统计与完整验证输出以当前工作树和最后一次本地执行为准。
+
+### 8.6 设计原稿图标与笔记树顺序修正（2026-12-19，第三轮）
+
+用户实窗反馈两点：操作图标不应由原生自绘/近似，必须统一采用设计稿原稿图标；同一文件夹下点击第二篇笔记后，选中项跳到组首造成行序乱跳。本轮处理如下。
+
+- **图标来源**：新增 `crates/note-desktop/assets/icons.svg`（与 `design/note-editor/icons.svg` 字节完全一致，含 42 个 Tabler/自定义 `ic-note-*` symbol）和 `crates/note-desktop/assets/inline_icons.svg`（从设计 `editor.html` 内联 `<symbol>` / 原始 `<svg>` 逐字提取的 spark、quote、panel-right、1.9px plus、chevron-down、tree-chevron，以及 `editor.js` 的 1.8px close 与 2.2/2.4px check；只对非 symbol 片段加了局部 `note-*` id）。`assets/README.md` 记录来源、SHA-256 与 Tabler MIT 归属。
+- **图标渲染**：`ui_icons.rs` 枚举由 `Icon::asset_id()` 映射到原稿 symbol；`symbol_svg` 从上述两个资产中定位原 `<symbol>` 并包成独立 SVG，保留原始 `viewBox`、fill、stroke、stroke-width、linecap/linejoin，并将 `currentColor` 替换为白色；`resvg::usvg::Tree::from_str` + `resvg::render` 生成抗锯齿 RGBA（直通 alpha），`Context::load_texture` 后以 `Painter::image` + 调用色 tint。纹理以 `(symbol id, 物理像素尺寸)` 缓存在 egui 临时数据中。映射包括：齿轮 `ic-tabler-settings-outline`、铃铛 `ic-tabler-bell-outline`、顶栏收起 `ic-note-panel-left`、脉络 `note-panel-right`、图谱/AI 共享 `ic-tabler-share-outline`、筛选 `ic-note-sliders`、文件夹/打开 `ic-tabler-folder-*`、搜索 `ic-tabler-search-outline`、更多 `ic-tabler-dots-outline`、铅笔 `ic-tabler-pencil-outline`、眼睛 `ic-tabler-eye-outline`、复制 `ic-tabler-copy-outline`、上下/左右箭头 `ic-tabler-arrow-up-outline` / `arrow-back-up-outline` / `chevron-*` 等设计实际包含的 Tabler outline symbol、盾牌三态 `ic-tabler-shield-check-filled` / `shield-exclamation-outline` / `shield-plus-outline`、AI 卡 `ic-note-spark`。更多菜单按设计条目用 file-check（保存）、download（导出）、arrow-back-up（还原）、code（源码）、arrow-up（重载）、lock（接管租约）、x（删除）；设置分类用 `share-outline` / `clock-check-outline` / `file-search-outline`；筛选主层「全部笔记」用 `ic-tabler-menu-outline`、「仅显示评审」用 `ic-tabler-list-check-outline`，二级用 `shield-exclamation-outline` / `shield-plus-outline` / `clock-check-outline` / `folder-outline` / `link-outline`。图谱放大/缩小按设计用 16px 文本字形 `−` / `＋`（26×26 按钮），不再用图标。自绘的 `Minus` / `Globe` 等未用近似已被移除；原 `paint()` 的 `strength` 参数为兼容保留但忽略，描边全部由原 SVG 决定。
+- **依赖与合规**：`note-desktop` 新增 `resvg = { version = "0.51", default-features=false }`，只启用 SVG 路径/形状光栅化，不拉入文本/位图图片/字体特性；Cargo.lock 记录相应传递依赖。没有新增图标字体或网络请求。`ui_icons` 2 项单测：枚举每个图标都能从原稿 symbol 光栅化出非空 RGBA；图标表与内联符号包含预期 id/数量。
+- **笔记树顺序**：`ui_shell.rs` 不再将当前笔记（`current_path`）从原分组位置移除并插入组首；改为按 `build_note_groups` 的原始库顺序直接遍历 `group.notes`。选中只绘制行背景、盾牌/文字明度差异；切换同组笔记不再导致任何行换位。覆盖层（通知/设置）下用 `notes_underlay` 保持当前笔记的高亮，但不重排。此前 `build_note_groups` 本身未排序，问题只在这个展示层置首逻辑，因此保持分组键与库顺序不变即可修复。
+- **验证**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 全部通过：**267 passed、0 failed、0 ignored**；`note-desktop` 115（单元 91，新增 `ui_icons` 2 项；`ui_workspace` 3、`ui_graph` 5、`ui_live_edit` 3；桌面逻辑/集成 6、headless UI 1、review_fixes 17）。用临时 `examples/ui_capture.rs` 重拍真实 eframe 窗口到 ignored 的 `target/ui-qa-v3/`：`editor.png`、`read.png`、`graph.png`（zoom 文本字形）、`notifications.png`、`settings.png`（share/clock-check/file-search 分类图标）、`filter-selected.png`（原稿筛选二级图标）、`search.png`、`tab-context.png`、`resized.png`、`more.png`（设计 more-menu 全套图标）；已逐张目视核对齿轮、铃铛、顶栏收起、面板、滑杆、文件夹、三态盾牌、铅笔、眼睛、更多、加号、chevron、AI spark、菜单项、设置/筛选图标均呈现为设计原稿样式。临时 `examples/ui_capture.rs` 与 `png` dev-dependency 再次删除，未提交。仍为本地真实窗口+截图/代码审查验证；未对每个图标点击做自动化录制，图标坐标与原 SVG 的逐像素对照亦未作为单独自动化指标。
+- **最终实窗抓图**：重新编译后实际启动 `target/debug/note-desktop.exe` 并以 Win32 外框/客户区（1440×900，无 OS caption 高度）抓取桌面矩形到 `target/ui-qa-v3/live-desktop-window.png`；应用窗口显示设计原稿齿轮/铃铛/面板/滑杆/文件夹/盾牌/spark，且当前打开的「把知识写进一张网」保持在「原则」组第二行（同组第一行是更新的「可信，才值得被检索」），直接验证选中项不再被置首。
+
+### 8.7 指针手型与悬停/按下反馈补齐（2026-12-19，第四轮）
+
+用户实窗反馈：一些可以点击的地方悬停时没有变成小手，按下去也缺少点击感。本轮逐模块审计活跃 UI 的可点击目标并补齐两类反馈：
+
+- **根因**：`ui_theme::setup` 从未设置 `visuals.interact_cursor`，而 egui 0.38 的标准 `Button` 只有该字段为 `Some(PointingHand)` 时才请求手型（自定义 `ui.interact` 不会自动继承）；旧 `text_button` 用 `egui::Button::fill(...)` 显式填色，按 egui 文档这会压掉内置 hover/pressed 外观；`quiet_button` 虽有手型却没有按下态；`switch` 既没有手型也没有按下态；大量 `ui_shell.rs` 自绘行（标签、窗控、侧栏入口、笔记行、右键菜单行、筛选两级 popup、标签管理行）、筛选结果行、反向链接卡与通知控件只画了 hover 或完全没有指针反馈。
+- **共享控件（`ui_theme.rs`）**：`setup` 开启 `visuals.interact_cursor = Some(CursorIcon::PointingHand)`，覆盖标准 `Button`；新增 `hand_cursor(ui, &response)`（仅 `enabled && hovered` 时设置 `PointingHand`，禁用控件不显示手型）与 `press_feedback`（仅在 `is_pointer_button_down_on()` 时叠一层约 9% 白底圆角覆盖）。`text_button`/`quiet_button` 改为按字体实测尺寸手动分配与绘制并逐态着色（不再使用会吞掉 hover/pressed 的 `Button::fill`），`icon_button`/`icon_button_sized` 增加按压底色和更亮的图标色，`switch` 增加 hover/按下轨道色与 1px 按压位移。新增 2 项单测：手型只在指针悬停于响应区域时输出且离开后清除；主题 `interact_cursor` 确为 `PointingHand`。
+- **壳层与书库（`ui_shell.rs`）**：标签页（含拖拽/点击）、标签关闭 X、`＋`、标签管理 chevron、最小化/最大化/关闭三键、侧栏「图谱」、工作区搜索/筛选按钮、分组行（悬停时图标切换为开/合指示）、笔记行（选中/未选中分别加强按压底色）、底部 AI 可读卡、标签右键菜单行、筛选主层两行与二级评审分类行、标签管理 popup 内全部行：均在启用时显示手型，按下时背景比 hover 更亮并叠加 `press_feedback`。筛选键盘选择、标签排序与筛选计数逻辑未动。
+- **编辑、阅读态与右侧面板**：`ui_notes.rs` 的「编辑/阅读」模式按钮、更多（…）按钮、核实按钮、右上脉络开关、空白起始页的「新建笔记/图谱/通知」、`ui_live_edit.rs` 任务复选框补上 hover/按住变色（阅读态任务框不可点击，保持普通指针）。`ui_right.rs` 的「大纲/反向链接」tab、大纲行、反向链接卡增加按压态与手型（其中 tab 与大纲原先没有显式手型）。
+- **弹层与局部模块**：`ui_search.rs` 搜索结果行原先无手型，现 hover 提亮、按住进一步提亮并变白；清空 X 与 `Esc` 小按钮增加 hover/按下底色并显示手型。`ui_overlays.rs` 的更多菜单 `popup_menu_row` 全部条目、`ComboBox`、`CollapsingHeader`、`radio_value`、`checkbox` 补手型（前两者经标准控件或显式设置，模态内标准输入仍用文本 I-beam）。`ui_notifications.rs` 的更多 `…`、菜单项、「全部/未读」分段、通知卡片、圆角填充动作按钮/链接按钮补齐指针与按压反馈。`ui_graph.rs` 的图谱选项菜单行、缩放 `−/＋`、相邻笔记按钮补按压态，节点/图选项/新建按钮沿用共享手型与 helper（画布旋转拖动保持 `Grab`/`Grabbing`，不误显示手型）。`ui_settings.rs` 的分类导航行、quiet 链接和 choice/分段按钮补上手型与按压反馈，header 按钮保留原有按下填色并沿用悬停手型。
+- **有意不显示手型的目标**：点击空白处关闭弹层的透明 scrim、顶栏空白拖拽区、文本输入/选择区（I-beam）、可拖拽旋转的图谱空白画布、删除等禁用状态、提示 tooltip 与纯静态 chip 保持默认/原指针；不改变菜单外部点击、表单控件的既有行为。
+- **验证（真实窗口）**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 通过：**269 passed、0 failed、0 ignored**；`note-desktop` 117（单元 93，新增 `ui_theme` 2 项；桌面逻辑/集成 6、headless UI 1、review_fixes 17），其余 crate 计数不变。构建后重新启动 `target/debug/note-desktop.exe`（1440×900），以 Win32 `SetCursorPos`/`mouse_event` 真实驱动鼠标并以 `GetCursorInfo` 读取系统光标句柄，与 `LoadCursor(0, IDC_HAND=32649)` 对比：编辑页实测手型=是的有顶栏设置/通知图标、标签页、`＋`、标签管理 chevron、最小化/最大化/关闭、侧栏图谱/搜索/筛选、分组行、笔记行、AI 可读卡、编辑器「编辑/阅读/…」、搜索弹层的结果行与 `Esc`、筛选弹层主层两行及子分类首行；非点击区域（编辑器标题文本）为 I-beam、空白顶栏不显示手型。截图实测悬停/按下亮度差：筛选图标背景平均灰度 `16.9 → 31.9 → 44.9`（常态/悬停/按住，0–255）；筛选弹层主行 `32 → 48 → 78`（常态/悬停/按住），松开后弹层正常收起；搜索结果行也由实际悬停显示手型。继续用真实鼠标点击打开设置、通知和图谱：设置分类三行/打开配置文件/关闭 X/开关/复制配置/详情链接全部手型=是；通知的更多 `…`/关闭 X/全部与未读分段/空态「前往设置」为是，灰置的「全部标为已读」为否，更多菜单的「立即运行巡检」「暂停通知」为是；图谱的更多 `…`/新建笔记/缩放 `−` 与 `＋`/旧布局中心节点为是（§8.8 已移除中心节点），空白画布不显示手型（拖动画布），图谱选项中当前邻域/网格布局/两个开关为是、标签筛选为 I-Beam（以上图谱结果为 §8.8 改版前口径），菜单/弹层经 Esc 或关闭按钮正常返回。真实窗口证据暂存于 ignored 的 `target/ui-qa-v4/`（`hover-note-row.png`、`single-filter-down.png`、`single-filter-row1.png`、`single-search-hover-row.png`、`live-settings-hover-nav.png`、`live-notifications-hover-menu.png`、`live-graph-hover-menu-row.png` 等），不进入版本库。
+- **仍有限制**：未逐一为每个按钮录制自动点击回放；真实鼠标抽查覆盖编辑页主界面、筛选/搜索弹层、设置分类与开关、通知分段/更多菜单、图谱画布与选项；右侧脉络/反向链接、更多笔记菜单、标签右键/管理弹层、个人核实/信息/信任/移动/删除等模态由同一轮逐行代码审计 + 共享 helper 的单测与全视图无头渲染兜底，未逐个做真机像素采样。Linux/macOS 真实桌面未人工验收。
+
+
+### 8.8 自由链式 3D 星图：移除固定中心节点（2026-12-19，第五轮）
+
+用户反馈：为什么链接图谱有一个中心点，参考的 3D 链式知识星图没有中心、可以自由移动，是因为当前文章少吗？用户同时提供了一份单文件参考 HTML「知识星图（3D）」。核对结论与实现如下：
+
+- **中心点不是文章少造成的，而是旧实现的明确设定**：旧 `hub_index` 优先取当前笔记，否则取链接数最多的笔记，再把它放在坐标原点，其他节点围绕它排成圆环；中心星始终更大、更亮、常显名称，连详情也写「中心节点」和「回到中心」。即使库里有 35 篇笔记，这个 hub 仍在原点。参考图谱则按 5 个主题把 35 个节点/50 条链接分布在组锚点周围，用 3D 力导向求解，没有中心文章。
+- **参考图谱的“自由移动”也仍有虚拟原点**：参考是 Canvas 2D 示例，无交互时水平缓慢自转；空白拖动改变偏航/俯仰，悬停或选中暂停，滚轮缩放；它仍绕视口中心的虚拟原点旋转（没有任意平移画布，也不能拖走单个节点）。本轮按这一模型改动：去掉固定中心**节点**，保留视角自由旋转；中心成为空的投影支点，节点在 3D 中因结构不同而处于不同高度/深度。
+- **看起来空主要来自文章少且链接少**：当前验收 fixture 只有 7 篇笔记、1 条已解析链接（2 个相连节点 + 5 个孤立节点），参考示例有 35 个节点、50 条链接；且原生按设计契约保持单色，没有参考的分类彩光与排行面板。这影响密度和鲜艳度，但不是中心点成因；本轮另用 35 节点、5 组的单元测试验证密集库布局仍在安全范围内。
+
+本轮实现：
+- **无中心自由链式布局**（`ui_graph.rs`；`GraphLayout::Circle` 沿用旧设置键 `circle` 以兼容已保存配置，菜单显示「自由链式」，另一项仍为「网格布局」）：按每篇笔记第一个非空标签分组（去首尾空白/`#`，英文小写折叠；无标签归「未分组」；标签只用于布局聚类，不增加分类颜色或虚构数据）。每组 1 个锚点，组按名称排序后分布在有空心原点的倾斜 3D 环上；同组节点用黄金角与高度层展开各自目标位置，避免同组共点。然后进行 260 步确定性 3D 力导向求解：组锚点拉力 `0.085`、节点两两斥力 `0.0045/(d²+0.03)`、链接弹簧系数 `0.03`、目标边长 `0.5`、每步限幅 `0.035`、冷却 `alpha=1-0.92·step/260`。结算后按质心平移、把最大半径归一到 `FREE_CLOUD_RADIUS=1.12`，再交给现有 `star_fit_factor` 适配画布安全区。迭代/积分/成员顺序按节点 path 排序，使结果与节点存储顺序无关；`GraphUiState` 缓存坐标，仅在节点/连接数/标签组/边/布局的签名字符串变化时重新求解，hover、键盘焦点、选择变化不重复计算。
+- **完整移除 hub 特权**：删除 `hub_index`、旧环形坐标 `circle_coords` 与中心 hub 网格分支；`grid_coords` 也改为从空中心单元开始排布（仅单节点时仍居中，这是退化的必然情形）；`Circle` 与 `Grid` 在 N>1 时都没有节点位于原点。节点半径不再有中心特例：孤立 `2.1`，相连 `3.1 + 0.8 × 实际链接数`（上限 8.4）；光晕随 `degree / max_degree` 与绝对连接数；标签常显仅针对当前笔记（`is_focus`）与 `degree ≥ 4` 的热点，hover/键盘焦点/选中节点另以更亮色、环和邻居提亮强调。详情卡角色改为「当前笔记 / 孤立节点 / 相连节点」（可访问性标签同步），按钮只列真实相邻笔记并统一用链接图标，不再出现「中心节点」或「回到中心」。这会把高连接数笔记仍画得更大更亮，但它不再被固定在中心。
+- **更自由的相机**：拖动仍是按住空白处绕视口中心的虚拟原点做 3D 旋转（水平偏航无硬边界、俯仰 ±72°、拖动 `Grabbing`、空白 `Grab`）；滚轮与右下角 `−/＋` 缩放上限从 0.72–1.36 扩到 0.5–3.0、按钮步长 1.25（更接近参考的 0.5–3.0）；移除把投影后节点硬夹在画布内缩 10px 的逻辑，放大/倾斜时节点可自然移出视口并由画布裁切，不再黏在边缘。双击空白复位、3.15°/s 空闲自转、悬停/拖动/选中/菜单时暂停、32×32 命中区域、深度前后顺序、键盘导航、范围/显示/标签过滤与空态均保留。
+- **明确保留的差异**：未采用参考的彩色分类、HUD 角标、热度排行/图例和 JS/WebView，仍按当前深色单色设计与 Rust/egui 自绘；参考节点位置随机、每次加载会变，本轮用确定性 hash+有序求解保证同一库重开稳定。真实的 3D 旋转中两个节点可能在某个偏航角短暂投影靠近（参考同样如此），默认视角与结构上没有固定中心星。
+- **验证**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --all-targets` 全部通过：**271 passed、0 failed、0 ignored**；`note-desktop` 119（单元 95，较上一轮净增 2 项——旧 `ui_graph` 5 项 hub 测试替换为 7 项自由布局测试；桌面逻辑/集成 6、无头 1、回归 17），其余 crate 不变。`ui_graph` 测试覆盖：详情角色与真实邻居按钮、无「中心」，自由链/网格均确定性且 N>1 无节点在原点、4 种画布矩形的全偏航安全区，节点存储顺序无关，同标签聚类与边参与求解、1/2 节点退化，默认视角中心无固定星且节点不坍缩，35 节点 5 组密集布局有限且安全，缓存签名对 degree/标签/布局/边敏感而对 focus 不敏感。另以真实 eframe 窗口（验收 fixture：7 篇笔记、1 条链接）重新打开图谱并用 Win32 鼠标真实拖动：`target/ui-qa-v5/graph-open.png` 中初始视角没有中心星（当前笔记「把知识写进一张网」与相连笔记成对在左上，其余 5 个孤立点散布四周，中心为空），`graph-dragging.png`/`graph-rotated.png` 显示按住拖动后整个星群随视角旋转，空白画布保持 Grab 而非手型。截图是临时验收产物，不进入版本库。
+- **仍有限制**：35 节点密集场景只有纯布局单元测试，没有真实窗口逐帧视觉验收；真实窗口截图仍使用 7 篇/1 条链接的 fixture，因此稀疏感仍来自数据本身；参考的彩色 HUD/热度排行/分类筛选图例未移植（保持单色设计）；未实现任意平移画布或拖走单节点（参考同样没有）；Linux/macOS 真实桌面未人工验收。
+
+## 9. M5 性能与检索调优（2026-12-19 首轮，未发布生产版本）
+
+> 完整计划口径、基线/复测表、改动理由与复现命令见 [M5_PERFORMANCE.md](M5_PERFORMANCE.md)；基准源码与说明见 [`crates/note-bench`](../crates/note-bench/README.md)。本节只记录本轮实际完成与仍未完成的范围。
+
+- **范围声明**：本轮没有用户真实使用中积累的脱敏 vault 与查询集；采用明确标为合成的固定负载（2000 篇、5,199,737 字节、固定时钟、混合信任/时效状态、代码/中文/英文查询锚点），因此结果只用于同机前后对比与回归，不替代 ARCHITECTURE §11.3 的真实库标定，不宣称 M5 最终验收。按用户要求，仅禁止发布生产版本；代码与文档正常提交并推送至 master，由 GitHub Actions 跑三平台 CI，结果见 §6.1。
+- **基准与质量门槛**：新增 `note-bench`（`publish = false`）及 `--notes/--repeats/--rebuild-samples/--quality-only/--json`；默认 2000 篇/7 次/3 个重建样本，对 `search`、`search_in_generation`、`reconcile`、`graph`、`doctor`、单篇增量对账、`reindex`、删缓存重建搜索、桌面列表/评审/base/搜索路径计时；18 项固定质量用例覆盖中英文、标题/摘要/别名、错误码/命令/代码标识、kind/tag 过滤以及未信任/过期/归档的隐藏与 `include_*` 可见。优化前后质量均为 18/18、Top-1 12/12、MRR 1.0000。
+- **核心优化**：
+  - 搜索先读全部匹配的存储 path，按原始分降序/path 升序排序，再用最差入选者为堆顶的 Top-K 堆；时效系数均 ≤ 1，因此低于堆顶最终分（或同分且 path 不更小）后的候选可安全跳过回源读取和后续处理。保留原 OR 权重口径与 `score desc, path asc` 排序；TopDocs 上限固定为 `num_docs` 并从匹配数推导 `total_matches`，省一次基础 Count。
+  - `SearchHit` 新增可选 `status/created_at/updated_at/revision` 字段（向后兼容的额外 JSON 字段），供桌面直接映射；`build_link_graph_refs` 避免建图前克隆全库 `SourceDoc`。
+  - `build_link_graph` 预建大小写折叠的 stem/标题/别名/路径查找表，按候选解析 wikilink，避免每条链接扫描全库。
+  - 增量对账用 `graph_dirty` 区分索引与图输入：仅 summary/tags 等图外元数据变化时仍 upsert 索引和 manifest，但不重建/重写 `graph.json`；全量重建首次写入为 add-only；`reindex` 直接用重建结果返回状态，省一次多余全量对账；无租约目录时 `active_summary` 单次目录检查后短路。
+- **桌面优化**：`run_base_job` 每次 base 只做一次图对账，通过 `collect_all_items_with_graph`、`review_from_service_with_graph` 与 `note_core::service::backlinks_from_graph` 共用同一图；图失败保留原独立回退，doctor 仍可产出报告。`search_notes` 直接由核心 `SearchHit` 投影 `NoteListItem`，去掉每条命中的二次 `read_by_path`。评审条目构造预建 path/id 索引，旧列表 Relevance 排序预建 path→rank 映射。
+- **实测（中位数，ms；完整表见 M5 文档 §3）**：核心广命中 `search` 737.43→197.68（3.73×），`search_in_generation` 534.29→5.71（93.6×），`reindex` 1905.86→660.56（2.89×），单篇追加后增量对账 1094.87→244.47（4.48×），删缓存首次搜索 2264.25→692.27（3.27×），`doctor` 1425.79→562.96（2.53×），桌面 base 2698.35→1354.14（1.99×），桌面 `search_notes` 宽命中 1316.59→767.22（1.72×），低命中 `EADDRINUSE` 201.39→193.17（1.04×）；无变更 `reconcile`/`graph` 约 197–200 ms 未优化（本轮测得约为基线的 1.02×/1.01×，视为噪声）。
+- **独立审查后修正（2026-12-19）**：审查未发现阻断问题；已修复其中可复现的回归：搜索结果列表补回有效 AI 租约摘要（单次 `all_active_summaries` 扫描）并用核心 `read_warnings`（`serde(skip)`）保持 `NoteListItem.warnings` 与 `read_by_path` 同文本，补 2 项桌面测试；提前终止的尾部漂移诊断边界补测试并写入 M5 文档 §4.1；`active_summary` 只对确认 `NotFound` 的租约目录短路，其他错误继续上报，并补 1 项 `#[cfg(unix)]` 测试。另更正文档：默认负载有效可信可见数为 1720 篇、预热口径按指标区分、说明 `p95_ms` 为小样本 nearest-rank 且默认等于最大值。
+- **本地验证**：`cargo fmt --all -- --check` 通过；`cargo clippy --workspace --all-targets -- -D warnings` 通过；`cargo test --workspace --all-targets` **278 passed、0 failed、0 ignored**（`note-core` 41、`note-bench` 2、`note-desktop` 121、`note-runtime` 85、`note-mcp` 17、`note-cli` 12；另有 1 项 `#[cfg(unix)]` 租约路径测试不在 Windows 运行）。新增 `note-bench` 2 项（合成库确定性、96 篇固定质量门槛）、`note-core` 3 项（`capped_search_matches_full_ranking_for_every_limit`：对每个 `limit=1..N` 与 `limit=N` 完整排序逐项比较路径/分数/总数/omitted；`metadata_only_update_keeps_graph_cache_and_title_change_rebuilds_it`：仅 summary 更新不改写 `graph.json`、标题更新刷新图；`early_stop_bounds_index_drift_warnings_to_examined_candidates`：锁定尾部诊断边界）与 `note-desktop` 2 项（搜索列表有效租约摘要、`read_by_path` 同源警告文本与集合）。原有掉电/故障注入、缓存损坏重建、外部编辑、并发、租约/接管、信任失效与桌面无头/逻辑/回归测试全部通过。
+- **仍有限制/未完成**：没有真实库/查询标定、人工相关性标注、nDCG、稳健 p95 分位统计或 RSS 采样（基准输出 nearest-rank `p95_ms`，但默认 3/7 个样本时等于最大值，未用于验收结论）；本地 Windows 以 release profile 跑基准，并正常提交/推送触发 GitHub Actions 三平台 CI（结果见 §6.1）。每次 `search` 仍有约 200 ms 的固定无变更对账；桌面 base 的列表采集与 doctor 仍各读全库一遍，未改为 core 单次快照；`browse::list_notes` 宽命中（limit 2000）仍需回源校验所有候选；搜索弹层仍在 UI 调用线程同步执行，宽命中约 0.7 s 阻塞未解决；每帧派生列表/图谱、空闲 900 ms 当前笔记全读、嵌入逐帧读盘、重复 VaultChanged/保存 base 提交等未改。不发布生产版本。

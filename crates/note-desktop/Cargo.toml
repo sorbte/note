@@ -17,6 +17,7 @@ muda.workspace = true
 note-core = { path = "../note-core" }
 note-mcp = { path = "../note-mcp" }
 note-runtime = { path = "../note-runtime" }
+resvg = { version = "0.51", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 tray-icon.workspace = true

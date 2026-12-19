@@ -1,0 +1,883 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows 1440x900">
+  <meta name="color-scheme" content="dark">
+  <title>编辑页 · note</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="pages.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="ic-note-spark" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M10.7 2.8c.55 4.45 2.95 6.9 7.4 7.45-4.45.55-6.85 3-7.4 7.45-.55-4.45-2.95-6.9-7.4-7.45 4.45-.55 6.85-3 7.4-7.45Z"/>
+        <path d="M18.4 15.1c.22 1.75 1.15 2.7 2.9 2.95-1.75.25-2.68 1.2-2.9 2.95-.22-1.75-1.15-2.7-2.9-2.95 1.75-.25 2.68-1.2 2.9-2.95Z"/>
+      </symbol>
+      <symbol id="ic-note-quote" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 11H5.5A1.5 1.5 0 0 1 4 9.5v-3A1.5 1.5 0 0 1 5.5 5H8a1.5 1.5 0 0 1 1.5 1.5V12c0 3-1.5 5.2-4.4 6.4"/>
+        <path d="M19.5 11H16a1.5 1.5 0 0 1-1.5-1.5v-3A1.5 1.5 0 0 1 16 5h2.5A1.5 1.5 0 0 1 20 6.5V12c0 3-1.5 5.2-4.4 6.4"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div class="app context-hidden" id="app">
+    <header class="titlebar">
+      <div class="titlebar-nav" role="group" aria-label="窗口与导航">
+        <button class="workspace-tool-btn" id="libraryToggle" type="button" aria-label="收起书库" aria-pressed="true" aria-controls="library" title="收起书库 (Ctrl + \)">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-note-panel-left"></use></svg>
+        </button>
+        <button class="nav-item" type="button" data-view="settings" data-label="设置" title="设置" aria-label="设置" aria-haspopup="dialog" aria-controls="settingsModal" aria-expanded="false">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-settings-outline"></use></svg>
+        </button>
+        <button class="nav-item" type="button" data-view="notifications" data-label="通知中心" title="通知中心" aria-label="通知" aria-haspopup="dialog" aria-controls="notificationsModal" aria-expanded="false">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-bell-outline"></use></svg>
+          <span class="nav-unread" id="notificationsNavDot" aria-hidden="true"></span>
+        </button>
+      </div>
+      <div class="doc-tabs" id="docTabs">
+        <div class="doc-tabs-viewport" id="docTabsViewport" role="tablist" aria-label="已打开的标签页"></div>
+        <div class="tab-controls">
+          <button class="tab-control-btn tab-add-btn" id="newTabBtn" type="button" aria-label="新建标签页" title="新建标签页">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+          </button>
+          <button class="tab-control-btn tab-manager-btn" id="tabManagerBtn" type="button" aria-label="管理标签页" aria-expanded="false" aria-controls="tabManagerPop" title="管理标签页">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6l6 -6"></path></svg>
+          </button>
+        </div>
+        <span class="tab-drop-line" id="tabDropLine" aria-hidden="true" hidden></span>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="library" id="library" aria-label="书库">
+        <div class="library-main">
+          <nav class="primary-nav" aria-label="主导航">
+            <button class="nav-item" type="button" data-view="graph" data-label="链接图谱" title="链接图谱">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-share-outline"></use></svg>
+              <span class="nav-label">图谱</span>
+            </button>
+          </nav>
+
+          <div class="workspace-header" id="workspaceHeader">
+            <span class="workspace-title" id="workspaceTitle">工作区</span>
+            <div class="workspace-tools">
+              <button class="workspace-tool-btn" id="searchToggle" type="button" aria-label="搜索笔记" aria-haspopup="dialog" aria-controls="searchOverlay" title="搜索笔记 (Ctrl + K)">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-search-outline"></use></svg>
+              </button>
+              <button class="workspace-tool-btn" id="workspaceFilterBtn" type="button" aria-label="筛选笔记" aria-haspopup="menu" aria-expanded="false" aria-controls="workspaceFilterPop" title="视图选项">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-note-sliders"></use></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="note-tree" id="noteTree" role="tree" aria-label="笔记树">
+            <div class="tree-group is-open" data-folder="principles">
+              <button class="tree-row folder-row" type="button" role="treeitem" aria-expanded="true" aria-controls="folder-principles">
+                <span class="tree-swap" aria-hidden="true">
+                  <svg class="icon tree-folder tree-folder-closed"><use href="icons.svg#ic-tabler-folder-outline"></use></svg>
+                  <svg class="icon tree-folder tree-folder-open"><use href="icons.svg#ic-tabler-folder-open-outline"></use></svg>
+                  <svg class="icon tree-chevron" viewBox="0 0 24 24"><path d="M8 5.5 18 12 8 18.5Z" fill="currentColor"></path></svg>
+                </span>
+                <span class="tree-label">原则</span>
+              </button>
+              <div class="tree-children" id="folder-principles" role="group">
+                <button class="tree-row note-row is-current" type="button" role="treeitem" data-note="knowledge-web" aria-current="true" title="把知识写进一张网">
+                  <span class="note-title">把知识写进一张网</span>
+                </button>
+                <button class="tree-row note-row" type="button" role="treeitem" data-note="trusted" title="可信，才值得被检索">
+                  <span class="note-title">可信，才值得被检索</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="tree-group is-open" data-folder="craft">
+              <button class="tree-row folder-row" type="button" role="treeitem" aria-expanded="true" aria-controls="folder-craft">
+                <span class="tree-swap" aria-hidden="true">
+                  <svg class="icon tree-folder tree-folder-closed"><use href="icons.svg#ic-tabler-folder-outline"></use></svg>
+                  <svg class="icon tree-folder tree-folder-open"><use href="icons.svg#ic-tabler-folder-open-outline"></use></svg>
+                  <svg class="icon tree-chevron" viewBox="0 0 24 24"><path d="M8 5.5 18 12 8 18.5Z" fill="currentColor"></path></svg>
+                </span>
+                <span class="tree-label">工作方式</span>
+              </button>
+              <div class="tree-children" id="folder-craft" role="group">
+                <button class="tree-row note-row needs-review" type="button" role="treeitem" data-note="ai-first" data-needs-review="true" title="让 AI 先搜索，再回答">
+                  <span class="note-review-mark" role="img" aria-label="需要评审" title="需要评审"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-note-review-mark"></use></svg></span>
+                  <span class="note-title">让 AI 先搜索，再回答</span>
+                </button>
+                <button class="tree-row note-row needs-review" type="button" role="treeitem" data-note="decisions" data-needs-review="true" title="设计决策记录">
+                  <span class="note-review-mark" role="img" aria-label="需要评审" title="需要评审"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-note-review-mark"></use></svg></span>
+                  <span class="note-title">设计决策记录</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="tree-group" data-folder="projects">
+              <button class="tree-row folder-row" type="button" role="treeitem" aria-expanded="false" aria-controls="folder-projects">
+                <span class="tree-swap" aria-hidden="true">
+                  <svg class="icon tree-folder tree-folder-closed"><use href="icons.svg#ic-tabler-folder-outline"></use></svg>
+                  <svg class="icon tree-folder tree-folder-open"><use href="icons.svg#ic-tabler-folder-open-outline"></use></svg>
+                  <svg class="icon tree-chevron" viewBox="0 0 24 24"><path d="M8 5.5 18 12 8 18.5Z" fill="currentColor"></path></svg>
+                </span>
+                <span class="tree-label">项目</span>
+              </button>
+              <div class="tree-children" id="folder-projects" role="group" hidden>
+                <button class="tree-row note-row" type="button" role="treeitem" data-note="desktop" title="桌面端改版">
+                  <span class="note-title">桌面端改版</span>
+                </button>
+                <button class="tree-row note-row" type="button" role="treeitem" data-note="release" title="发布检查清单">
+                  <span class="note-title">发布检查清单</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="tree-group" data-folder="archive">
+              <button class="tree-row folder-row" type="button" role="treeitem" aria-expanded="false" aria-controls="folder-archive">
+                <span class="tree-swap" aria-hidden="true">
+                  <svg class="icon tree-folder tree-folder-closed"><use href="icons.svg#ic-tabler-folder-outline"></use></svg>
+                  <svg class="icon tree-folder tree-folder-open"><use href="icons.svg#ic-tabler-folder-open-outline"></use></svg>
+                  <svg class="icon tree-chevron" viewBox="0 0 24 24"><path d="M8 5.5 18 12 8 18.5Z" fill="currentColor"></path></svg>
+                </span>
+                <span class="tree-label">归档</span>
+              </button>
+              <div class="tree-children" id="folder-archive" role="group" hidden>
+                <button class="tree-row note-row" type="button" role="treeitem" data-note="weekly" title="每周回顾">
+                  <span class="note-title">每周回顾</span>
+                </button>
+              </div>
+            </div>
+            <div class="tree-filter-empty" id="treeFilterEmpty" role="status" hidden>
+              <span class="tree-filter-empty-icon" aria-hidden="true">
+                <svg class="icon"><use href="icons.svg#ic-tabler-shield-check-outline"></use></svg>
+              </span>
+              <strong id="treeFilterEmptyTitle">当前分类没有笔记</strong>
+              <span id="treeFilterEmptyCopy">切换其它评审分类，或选择全部笔记。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="library-foot">
+          <button class="ai-access" id="aiAccessBtn" type="button" aria-expanded="false" aria-controls="aiPop" title="查看 AI 访问权限">
+            <span class="ai-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#ic-note-spark"></use></svg></span>
+            <span class="ai-copy">
+              <span class="ai-title">AI 可读</span>
+              <span class="ai-sub">只读 · 本机 MCP</span>
+            </span>
+            <svg class="icon ai-chevron" aria-hidden="true"><use href="icons.svg#ic-tabler-chevron-right-outline"></use></svg>
+          </button>
+        </div>
+
+        <section class="popover ai-pop" id="aiPop" role="dialog" aria-label="AI 访问权限" hidden>
+          <div class="pop-head">
+            <span class="pop-eyebrow">AI 访问</span>
+            <button class="mini-btn" type="button" data-close-pop aria-label="关闭 AI 访问说明">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg>
+            </button>
+          </div>
+          <div class="access-summary">
+            <span class="access-orb" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#ic-note-spark"></use></svg></span>
+            <div>
+              <strong>只读访问</strong>
+              <p>AI 可以搜索与阅读，不能改写你的笔记。</p>
+            </div>
+          </div>
+          <dl class="pop-facts">
+            <div><dt>当前权限</dt><dd>只读</dd></div>
+            <div><dt>访问入口</dt><dd>本机 MCP</dd></div>
+            <div><dt>写入权限</dt><dd>未开启</dd></div>
+          </dl>
+          <p class="pop-footnote">所有内容都保存在这台设备上。</p>
+        </section>
+      </aside>
+
+      <main class="paper" id="paper" aria-label="笔记编辑器" data-mode="edit" data-trust="trusted">
+        <header class="editor-bar">
+          <div class="doc-kicker">
+            <span class="tag-chip"><span class="tag-dot" aria-hidden="true"></span><span id="tagText">设计原则</span></span>
+            <span class="kicker-meta" id="updatedMeta">今天 10:24 更新</span>
+          </div>
+
+          <div class="editor-actions">
+            <div class="mode-switch" role="tablist" aria-label="编辑器模式">
+              <button class="mode-btn is-active" type="button" role="tab" aria-selected="true" data-mode="edit" title="编辑">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-pencil-outline"></use></svg>
+                <span>编辑</span>
+              </button>
+              <button class="mode-btn" type="button" role="tab" aria-selected="false" data-mode="read" title="阅读">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-eye-outline"></use></svg>
+                <span>阅读</span>
+              </button>
+            </div>
+            <button class="verify-chip" id="verifyBtn" type="button" aria-expanded="false" aria-controls="verifyPop" aria-haspopup="dialog" aria-label="核实状态：可信" title="可信" data-trust="trusted" hidden>
+              <svg class="icon" aria-hidden="true"><use id="verifyIconUse" href="icons.svg#ic-tabler-shield-check-filled"></use></svg>
+            </button>
+            <button class="icon-btn" id="contextToggle" type="button" aria-label="显示或隐藏脉络面板" aria-pressed="false" title="显示或隐藏脉络面板" hidden>
+              <svg class="panel-glyph" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3.25" y="4.25" width="17.5" height="15.5" rx="3.5"></rect>
+                <path d="M14.75 4.75v14.5"></path>
+                <path d="M7 9h4M7 12.5h2.5"></path>
+              </svg>
+            </button>
+            <button class="icon-btn" id="moreBtn" type="button" aria-label="更多笔记操作" aria-expanded="false" aria-controls="moreMenu" title="更多操作">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-dots-outline"></use></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="doc-scroller" id="docScroller" tabindex="-1">
+          <article class="sheet" id="sheet">
+            <h1 class="doc-title" id="docTitle" contenteditable="true" spellcheck="false" role="textbox" aria-label="笔记标题" data-placeholder="未命名笔记">把知识写进一张网</h1>
+
+            <div class="blocks" id="blocks" aria-label="正文"></div>
+
+          </article>
+        </div>
+
+        <footer class="doc-footer">
+          <div class="save-state" id="saveState" aria-live="polite">
+            <span class="state-dot" aria-hidden="true"></span>
+            <span id="saveStateText">已保存到本地</span>
+          </div>
+          <div class="doc-meta">
+            <span id="wordCount">约 321 字</span>
+            <span class="meta-dot" aria-hidden="true">·</span>
+            <span id="readTime">约 1 分钟</span>
+          </div>
+        </footer>
+
+        <section class="empty-page" id="emptyPage" aria-labelledby="emptyPageTitle" hidden>
+          <div class="empty-page-inner">
+            <span class="empty-page-mark" aria-hidden="true">
+              <svg class="icon"><use href="icons.svg#ic-tabler-file-plus-outline"></use></svg>
+            </span>
+            <h1 class="empty-page-title" id="emptyPageTitle">还没有打开的笔记</h1>
+            <p class="empty-page-copy">新建一篇笔记，或去图谱、评审与通知里看看。</p>
+            <div class="empty-page-actions" role="group" aria-label="空白页快捷入口">
+              <button class="empty-action is-primary" type="button" data-empty-action="new">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-file-plus-outline"></use></svg>
+                <span>新建笔记</span>
+              </button>
+              <div class="empty-page-more" role="group" aria-label="其他入口">
+                <button class="empty-action" type="button" data-empty-action="graph" data-label="链接图谱">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-share-outline"></use></svg>
+                  <span>图谱</span>
+                </button>
+                <button class="empty-action" type="button" data-empty-action="notifications" data-label="通知中心">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-bell-outline"></use></svg>
+                  <span>通知</span>
+                </button>
+              </div>
+            </div>
+            <p class="empty-page-hint">也可以从左侧笔记树打开已有笔记，或按 Ctrl+K 搜索</p>
+          </div>
+        </section>
+
+        <section class="app-page graph-page" id="graphPage" aria-labelledby="graphPageTitle" hidden>
+          <div class="graph-canvas" id="graphCanvas" role="group" aria-label="三维链接图谱">
+            <canvas class="graph-render" id="graphRender" aria-hidden="true"></canvas>
+            <div class="graph-stars" id="graphStars" role="group" aria-label="笔记节点"></div>
+            <header class="graph-topbar">
+              <div class="graph-heading">
+                <h1 class="graph-title" id="graphPageTitle">链接图谱</h1>
+                <p class="graph-stats" id="graphSummary">7 篇笔记 · 4 条链接</p>
+              </div>
+              <div class="graph-actions">
+                <button class="graph-options-btn" id="graphOptionsBtn" type="button" aria-label="图谱视图选项" aria-haspopup="menu" aria-expanded="false" aria-controls="graphOptionsMenu" title="视图选项">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-dots-outline"></use></svg>
+                </button>
+                <button class="graph-new-btn" id="graphNewNoteBtn" type="button" title="新建笔记">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-file-plus-outline"></use></svg>
+                  <span>新建笔记</span>
+                </button>
+              </div>
+            </header>
+            <p class="graph-hint" id="graphHint">拖动旋转 · 滚轮缩放 · 点击节点查看</p>
+            <aside class="graph-inspector" id="graphDetail" aria-label="节点详情" aria-live="polite" hidden></aside>
+            <div class="graph-zoom" role="group" aria-label="图谱缩放">
+              <button class="graph-zoom-btn" id="graphZoomOut" type="button" aria-label="缩小图谱" title="缩小">−</button>
+              <button class="graph-zoom-btn" id="graphZoomIn" type="button" aria-label="放大图谱" title="放大">＋</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="app-modal-backdrop" id="notificationsModal" hidden>
+          <section class="app-modal notifications-modal" role="dialog" aria-modal="true" aria-labelledby="notificationsModalTitle" tabindex="-1">
+            <header class="app-modal-head">
+              <h1 class="notifications-modal-title" id="notificationsModalTitle">通知</h1>
+              <div class="app-modal-head-actions">
+                <button class="modal-close-btn notice-more-btn" id="notificationsMoreBtn" type="button" aria-label="通知菜单" aria-haspopup="menu" aria-expanded="false" title="巡检与通知选项">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-dots-outline"></use></svg>
+                </button>
+                <button class="modal-close-btn" type="button" data-modal-close aria-label="关闭通知中心" title="关闭 (Esc)">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg>
+                </button>
+              </div>
+            </header>
+            <div class="app-modal-body notifications-modal-body">
+          <div class="notice-toolbar">
+            <div class="segmented" role="tablist" aria-label="通知筛选">
+              <button class="segmented-btn is-active" type="button" role="tab" aria-selected="true" data-notice-filter="all">全部 <span class="segmented-count" id="noticeAllCount">4</span></button>
+              <button class="segmented-btn" type="button" role="tab" aria-selected="false" data-notice-filter="unread">未读 <span class="segmented-count" id="noticeUnreadCount">2</span></button>
+            </div>
+            <button class="page-action" id="notificationsReadAllBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-check-outline"></use></svg>
+              <span>全部标为已读</span>
+            </button>
+          </div>
+          <div class="notice-list" id="notificationList" aria-live="polite"></div>
+          <div class="notice-empty" id="noticeEmpty" hidden>
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-circle-check-outline"></use></svg>
+            <h2>没有未读通知了</h2>
+            <p>新的巡检摘要与复核提醒会出现在这里。</p>
+            <button class="page-action" id="noticeShowAllBtn" type="button">查看全部通知</button>
+          </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="app-modal-backdrop" id="settingsModal" hidden>
+          <section class="app-modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle" tabindex="-1">
+            <header class="settings-modal-head">
+              <h1 class="settings-modal-title" id="settingsModalTitle">设置</h1>
+              <div class="settings-modal-head-actions">
+                <button class="settings-head-action" id="openConfigFileBtn" type="button">打开配置文件</button>
+                <button class="settings-close-btn" type="button" data-modal-close aria-label="关闭设置" title="关闭 (Esc)">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg>
+                </button>
+              </div>
+            </header>
+            <div class="settings-shell">
+              <nav class="settings-nav" aria-label="设置分类">
+                <button class="settings-nav-item is-active" type="button" data-settings-tab="mcp" aria-pressed="true">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-share-outline"></use></svg>
+                  <span>AI 与 MCP</span>
+                </button>
+                <button class="settings-nav-item" type="button" data-settings-tab="inspect" aria-pressed="false">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-clock-check-outline"></use></svg>
+                  <span>巡检与通知</span>
+                </button>
+                <button class="settings-nav-item" type="button" data-settings-tab="data" aria-pressed="false">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-file-search-outline"></use></svg>
+                  <span>数据与索引</span>
+                </button>
+              </nav>
+              <div class="settings-content settings-pane">
+                <section class="settings-panel" data-settings-panel="mcp" aria-label="AI 与 MCP 设置">
+                  <div class="settings-panel-head">
+                    <h2 class="settings-panel-title">AI 与 MCP</h2>
+                    <span class="settings-state" id="mcpStatusBadge">已关闭</span>
+                  </div>
+                  <p class="settings-section-label">访问方式</p>
+                  <div class="settings-card">
+                    <div class="setting-row">
+                      <div class="setting-copy">
+                        <h3>本地 stdio</h3>
+                        <p>由 AI 客户端按会话拉起 <code class="inline-code">note mcp</code>，不常驻后台。</p>
+                      </div>
+                      <button class="switch" type="button" role="switch" aria-checked="false" aria-label="本地 stdio" data-setting="stdio"></button>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-copy">
+                        <h3>本机 HTTP 服务</h3>
+                        <p>让多个本机 AI 客户端共用一个只绑定回环地址的入口。</p>
+                      </div>
+                      <button class="switch" type="button" role="switch" aria-checked="false" aria-label="本机 HTTP 服务" data-setting="http"></button>
+                    </div>
+                    <div class="http-config" id="mcpHttpConfig" hidden>
+                      <div class="http-config-row">
+                        <label for="mcpPort">监听地址</label>
+                        <div class="http-address">
+                          <span class="mono-pill">127.0.0.1</span>
+                          <span class="http-sep" aria-hidden="true">:</span>
+                          <input class="setting-input" id="mcpPort" type="text" value="7420" inputmode="numeric" maxlength="5" aria-label="HTTP 端口">
+                        </div>
+                      </div>
+                      <div class="http-config-row http-config-stack">
+                        <span>访问令牌</span>
+                        <div class="token-line">
+                          <code class="token-preview" id="mcpTokenPreview">note_mcp_••••••••••••</code>
+                          <span class="token-actions">
+                            <button class="page-action small" type="button" data-setting-action="copy-token">复制令牌</button>
+                            <button class="page-action small" type="button" data-setting-action="rotate-token">轮换令牌</button>
+                          </span>
+                        </div>
+                      </div>
+                      <div class="http-write-row">
+                        <div class="setting-copy">
+                          <h3>允许写入</h3>
+                          <p>允许 AI 修改笔记；每次写入仍会在对话中请求确认。</p>
+                        </div>
+                        <button class="switch" type="button" role="switch" aria-checked="false" aria-label="允许 AI 写入" data-setting="write"></button>
+                      </div>
+                    </div>
+                    <div class="setting-row setting-row-last">
+                      <div class="setting-copy">
+                        <h3>stdio 客户端配置</h3>
+                        <p>复制后粘贴到支持 MCP 的本地 AI 客户端配置中。</p>
+                      </div>
+                      <button class="page-action small" type="button" data-setting-action="copy-stdio">
+                        <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-copy-outline"></use></svg>
+                        <span>复制配置</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p class="settings-footnote"><span class="status-dot" id="mcpStatusDot" aria-hidden="true"></span><span id="mcpStatusText">当前只读 · 本地 stdio 与本机 HTTP 均未开启</span></p>
+                </section>
+
+                <section class="settings-panel" data-settings-panel="inspect" aria-label="巡检与通知设置" hidden>
+                  <h2 class="settings-panel-title">巡检与通知</h2>
+                  <p class="settings-section-label">后台巡检</p>
+                  <div class="settings-card">
+                    <div class="setting-row">
+                      <div class="setting-copy">
+                        <h3>后台巡检</h3>
+                        <p>只读检查，不修改 Markdown，也不调用 AI 写笔记。应用退出后停止调度。</p>
+                      </div>
+                      <button class="switch" type="button" role="switch" aria-checked="true" aria-label="后台巡检" data-setting="inspectEnabled"></button>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-copy">
+                        <h3>运行时间</h3>
+                        <p>每天按本机时间运行一次；最近运行：<span id="inspectLastRun">今天 09:30 · 检查了 7 篇笔记</span>。</p>
+                      </div>
+                      <input class="setting-input time-input" id="inspectTime" type="time" value="09:30" aria-label="每日巡检时间">
+                    </div>
+                    <div class="setting-row setting-row-stack">
+                      <div class="setting-copy">
+                        <h3>检查范围</h3>
+                        <p>选择要进入通知中心的巡检结果。</p>
+                      </div>
+                      <div class="scope-chips" role="group" aria-label="巡检检查范围">
+                        <button class="scope-chip is-on" type="button" role="checkbox" aria-checked="true" data-scope="due">待复核 / 已过期</button>
+                        <button class="scope-chip is-on" type="button" role="checkbox" aria-checked="true" data-scope="links">断链 / 歧义 wikilink</button>
+                        <button class="scope-chip is-on" type="button" role="checkbox" aria-checked="true" data-scope="blocks">重复块 ID / 嵌入环</button>
+                        <button class="scope-chip is-on" type="button" role="checkbox" aria-checked="true" data-scope="index">索引健康</button>
+                      </div>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-copy">
+                        <h3>系统通知</h3>
+                        <p>巡检发现待处理项时提醒。默认只显示摘要与数量，不在锁屏显示笔记标题。</p>
+                      </div>
+                      <button class="switch" type="button" role="switch" aria-checked="true" aria-label="系统通知" data-setting="systemNotify"></button>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-copy">
+                        <h3>开机自启</h3>
+                        <p>登录后自动启动并常驻系统托盘；关闭窗口后仍可继续巡检。</p>
+                      </div>
+                      <button class="switch" type="button" role="switch" aria-checked="false" aria-label="开机自启" data-setting="autostart"></button>
+                    </div>
+                    <div class="setting-row setting-row-last setting-row-run">
+                      <div class="setting-copy">
+                        <h3>立即运行一次</h3>
+                        <p id="inspectRunCopy">手动检查全部范围，结果会写入通知中心。</p>
+                      </div>
+                      <button class="page-action small" id="runInspectBtn" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-clock-check-outline"></use></svg>
+                        <span>立即运行巡检</span>
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="settings-panel" data-settings-panel="data" aria-label="数据与索引设置" hidden>
+                  <div class="settings-panel-head">
+                    <h2 class="settings-panel-title">数据与索引</h2>
+                    <span class="settings-state" id="indexStateBadge">已是最新</span>
+                  </div>
+                  <p class="settings-section-label">本地索引</p>
+                  <div class="settings-card">
+                    <div class="index-overview">
+                      <div>
+                        <span class="index-label">缓存 generation</span>
+                        <strong id="indexGeneration">24</strong>
+                      </div>
+                      <div>
+                        <span class="index-label">最近对账</span>
+                        <strong id="indexLastCheck">今天 10:24</strong>
+                      </div>
+                      <div>
+                        <span class="index-label">索引异常</span>
+                        <strong>0</strong>
+                      </div>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-copy">
+                        <h3>重建索引</h3>
+                        <p>只重建检索与链接缓存；笔记正文、标签与信任记录都不受影响。</p>
+                      </div>
+                      <button class="page-action small" id="rebuildIndexBtn" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-arrow-back-up-outline"></use></svg>
+                        <span>重建索引</span>
+                      </button>
+                    </div>
+                    <div class="setting-row setting-row-last">
+                      <div class="setting-copy">
+                        <h3>数据位置</h3>
+                        <p>Markdown 文件是唯一真源。缓存只保存在本机应用数据目录，不随书库同步。</p>
+                      </div>
+                      <span class="mono-pill">本机缓存</span>
+                    </div>
+                  </div>
+                  <p class="settings-footnote"><span class="status-dot"></span><span id="indexStatusText">索引健康，最近一次对账没有发现问题。</span></p>
+                </section>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="app-modal-backdrop" id="infoModal" hidden>
+          <section class="app-modal info-modal" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle" aria-describedby="infoModalLead" tabindex="-1">
+            <header class="info-modal-head">
+              <div class="info-modal-heading">
+                <span class="info-eyebrow">笔记信息与时效</span>
+                <h1 class="info-modal-title" id="infoModalTitle">笔记信息</h1>
+                <p class="info-modal-lead" id="infoModalLead">更新 frontmatter 里的分类、标签与时效；只保存改动字段，不改写正文。</p>
+              </div>
+              <button class="modal-close-btn" type="button" data-modal-close aria-label="关闭笔记信息" title="关闭 (Esc)">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg>
+              </button>
+            </header>
+            <form class="info-form" id="infoForm" novalidate>
+              <div class="info-scroll">
+                <label class="info-field" for="infoSummary">
+                  <span class="info-field-label">摘要</span>
+                  <textarea id="infoSummary" rows="2" maxlength="160" placeholder="用一两句话说明这篇笔记解决什么问题"></textarea>
+                </label>
+                <div class="info-row">
+                  <label class="info-field" for="infoKind">
+                    <span class="info-field-label">类型 kind</span>
+                    <select id="infoKind">
+                      <option value="knowledge">知识 knowledge</option>
+                      <option value="project">项目 project</option>
+                      <option value="log">日志 log</option>
+                    </select>
+                  </label>
+                  <label class="info-field" for="infoStatus">
+                    <span class="info-field-label">状态 status</span>
+                    <select id="infoStatus">
+                      <option value="active">active（活跃）</option>
+                      <option value="deprecated">deprecated（已弃用）</option>
+                      <option value="archived">archived（已归档）</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="info-field" for="infoTags">
+                  <span class="info-field-label">标签 tags</span>
+                  <input id="infoTags" type="text" autocomplete="off" placeholder="逗号分隔，例如：设计原则, 可靠性">
+                </label>
+                <div class="info-row">
+                  <label class="info-field" for="infoReviewAfter">
+                    <span class="info-field-label">复核日期 review_after</span>
+                    <input id="infoReviewAfter" type="date">
+                  </label>
+                  <label class="info-field" for="infoExpiresAt">
+                    <span class="info-field-label">失效日期 expires_at</span>
+                    <input id="infoExpiresAt" type="date">
+                  </label>
+                </div>
+                <label class="info-field" for="infoAppliesTo">
+                  <span class="info-field-label">适用范围 applies_to</span>
+                  <textarea id="infoAppliesTo" rows="2" placeholder="每行一项，例如：Windows 11 / 当前设计稿"></textarea>
+                </label>
+                <label class="info-field" for="infoSources">
+                  <span class="info-field-label">来源与依据 sources</span>
+                  <textarea id="infoSources" rows="2" placeholder="每行一项，例如：项目 README / 架构文档"></textarea>
+                </label>
+                <label class="info-field" for="infoSupersededBy">
+                  <span class="info-field-label">由哪篇笔记替代 superseded_by</span>
+                  <select id="infoSupersededBy"></select>
+                </label>
+                <p class="info-form-error" id="infoFormError" role="alert" hidden></p>
+              </div>
+              <div class="info-actions">
+                <span class="info-action-hint">仅更新本页的内存元数据</span>
+                <button class="info-btn" type="button" data-modal-close>取消</button>
+                <button class="info-btn is-primary" type="submit">保存信息</button>
+              </div>
+            </form>
+          </section>
+        </div>
+
+        <div class="app-modal-backdrop" id="verifyModal" hidden>
+          <section class="app-modal verify-modal" role="dialog" aria-modal="true" aria-labelledby="verifyFormTitle" aria-describedby="verifyFormLead" tabindex="-1">
+            <header class="app-modal-head verify-modal-head">
+              <div class="verify-modal-heading">
+                <span class="pop-eyebrow">核实与信任</span>
+                <h1 class="verify-modal-title" id="verifyFormTitle">个人核实</h1>
+                <p class="verify-modal-lead" id="verifyFormLead">确认正文仍然成立，记录你的核实依据与下次复核日期。</p>
+              </div>
+              <div class="app-modal-head-actions">
+                <button class="modal-close-btn" type="button" data-modal-close aria-label="关闭个人核实" title="关闭 (Esc)">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg>
+                </button>
+              </div>
+            </header>
+            <form class="verify-form verify-modal-body" id="verifyForm" novalidate>
+              <label class="verify-field" for="verifyBasisInput">
+                <span class="verify-field-label">核实依据</span>
+                <textarea id="verifyBasisInput" name="verify-basis" rows="4" maxlength="240" placeholder="写明你核对的内容或来源" required aria-describedby="verifyFormError"></textarea>
+              </label>
+              <div class="verify-form-meta">
+                <label class="verify-field verify-date-field" for="verifyReviewInput">
+                  <span class="verify-field-label">下次复核</span>
+                  <input id="verifyReviewInput" name="verify-review" type="date" required aria-describedby="verifyFormError">
+                </label>
+                <p class="verify-form-hint">到期后提醒重新核实</p>
+              </div>
+              <p class="verify-form-error" id="verifyFormError" role="alert" hidden></p>
+              <button class="verify-inline-action" id="verifyEditTitleBtn" type="button" hidden>
+                <span>返回编辑并填写标题</span>
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-chevron-right-outline"></use></svg>
+              </button>
+              <div class="verify-form-actions">
+                <button class="verify-btn" id="verifyCancelBtn" type="button">取消</button>
+                <button class="verify-btn is-primary" id="verifySubmitBtn" type="submit">保存核实</button>
+              </div>
+            </form>
+          </section>
+        </div>
+
+        <section class="popover verify-pop" id="verifyPop" role="dialog" aria-label="核实与信任信息" data-trust="trusted" hidden>
+          <div class="pop-head">
+            <span class="pop-eyebrow">核实与信任</span>
+            <button class="mini-btn" type="button" data-close-pop aria-label="关闭核实与信任信息">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg>
+            </button>
+          </div>
+          <div class="trust-summary">
+            <span class="trust-seal" aria-hidden="true">
+              <svg class="icon"><use id="verifySealUse" href="icons.svg#ic-tabler-shield-check-outline"></use></svg>
+            </span>
+            <div>
+              <span class="trust-kicker" id="verifyKicker">可信</span>
+              <strong id="verifySummary">这条笔记已经核实</strong>
+            </div>
+          </div>
+          <p class="verify-note" id="verifyNote" hidden>正文变化会使信任失效，核实日期不会自动更新。个人核实后会更新核实记录，并恢复可信状态。</p>
+          <dl class="pop-facts">
+            <div><dt>核实者</dt><dd id="verifyBy">本人（人工核实）</dd></div>
+            <div><dt>核实时间</dt><dd id="verifyTime">2026-12-18 10:12</dd></div>
+            <div><dt>下次复核</dt><dd id="verifyReview">2027-03-18</dd></div>
+          </dl>
+          <div class="basis">
+            <span class="basis-label" id="verifyBasisLabel">核实依据</span>
+            <p id="verifyBasis">依据项目 README 与架构文档整理，概念与现有实现一致。</p>
+          </div>
+          <button class="verify-action" id="verifyActionBtn" type="button">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-shield-check-outline"></use></svg>
+            <span>个人核实</span>
+          </button>
+        </section>
+
+        <div class="popover more-menu" id="moreMenu" role="menu" aria-label="更多笔记操作" hidden>
+          <button class="menu-item" type="button" role="menuitem" data-action="edit-info">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-info-circle-outline"></use></svg>
+            <span class="menu-label">笔记信息与时效</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="copy-markdown">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-copy-outline"></use></svg>
+            <span class="menu-label">复制 Markdown</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="export-html">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-download-outline"></use></svg>
+            <span class="menu-label">导出为 HTML</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="reset">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-arrow-back-up-outline"></use></svg>
+            <span class="menu-label">还原到上次保存</span>
+          </button>
+          <div class="menu-separator" role="separator"></div>
+          <button class="menu-item" type="button" role="menuitem" data-action="save-now" title="原生能力示意：立即保存当前正文与元数据（Ctrl+S）">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-file-check-outline"></use></svg>
+            <span class="menu-label">保存当前修改</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="verify-trust" title="原生能力示意：核实与信任">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-shield-check-outline"></use></svg>
+            <span class="menu-label">核实与信任</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="trust-review" title="原生能力示意：信任评审（人工 / AI 来源）">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-shield-exclamation-outline"></use></svg>
+            <span class="menu-label">信任评审…</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="source-mode" title="原生能力示意：Markdown 源码模式（设计稿默认不提供入口）">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-code-outline"></use></svg>
+            <span class="menu-label">Markdown 源码模式</span>
+          </button>
+          <div class="menu-separator" role="separator"></div>
+          <button class="menu-item" type="button" role="menuitem" data-action="reload-note" title="原生能力示意：从磁盘重新加载">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-arrow-up-outline"></use></svg>
+            <span class="menu-label">从磁盘重新加载</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="move-note" title="原生能力示意：重命名 / 移动">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-pencil-outline"></use></svg>
+            <span class="menu-label">重命名 / 移动…</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="archive-note" title="原生能力示意：归档（保留在库中）">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-folder-outline"></use></svg>
+            <span class="menu-label">归档（保留在库中）</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="adopt-note" title="原生能力示意：人工纳管未纳管笔记">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-file-plus-outline"></use></svg>
+            <span class="menu-label">纳管（保留原文）</span>
+          </button>
+          <button class="menu-item" type="button" role="menuitem" data-action="takeover-lease" title="原生能力示意：接管 AI 编辑租约">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-lock-outline"></use></svg>
+            <span class="menu-label">接管 AI 租约</span>
+          </button>
+          <div class="menu-separator" role="separator"></div>
+          <button class="menu-item" type="button" role="menuitem" data-action="delete-note" title="原生能力示意：直接删除（不可恢复）">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg>
+            <span class="menu-label">直接删除（不可恢复）</span>
+          </button>
+        </div>
+      </main>
+
+      <aside class="context" id="context" aria-label="笔记脉络">
+        <div class="rail-card context-card">
+          <div class="context-head">
+            <div class="context-title">
+              <span>脉络</span>
+              <span class="context-count" id="outlineCount">3 节</span>
+            </div>
+          </div>
+
+          <div class="context-tabs" role="tablist" aria-label="脉络内容">
+            <button class="context-tab is-active" type="button" role="tab" aria-selected="true" data-tab="outline">大纲</button>
+            <button class="context-tab" type="button" role="tab" aria-selected="false" data-tab="links">反向链接 <span class="tab-count" id="backlinkCount">2</span></button>
+          </div>
+
+          <div class="context-panel" id="outlinePanel" role="tabpanel">
+            <nav class="outline-list" id="outlineList" aria-label="本文大纲"></nav>
+          </div>
+
+          <div class="context-panel links-panel" id="linksPanel" role="tabpanel" hidden>
+            <p class="panel-caption" id="backlinksCaption">有 2 篇笔记提到了这里</p>
+            <div id="backlinksList"></div>
+          </div>
+
+          <div class="context-spacer"></div>
+        </div>
+      </aside>
+      <div class="library-resizer" id="libraryResizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整书库宽度" aria-valuemin="180" aria-valuemax="340" aria-valuenow="220" title="拖拽调整左栏宽度；继续向左拖可隐藏左栏，双击恢复默认宽度"></div>
+    </div>
+
+    <div class="sidebar-resize-hint" id="sidebarResizeHint" role="status" aria-live="polite" hidden>松开以隐藏左栏</div>
+
+    <div class="search-backdrop" id="searchOverlay" hidden>
+      <section class="search-dialog" id="searchDialog" role="dialog" aria-modal="true" aria-label="搜索笔记">
+        <div class="search-field">
+          <svg class="icon search-field-icon" aria-hidden="true"><use href="icons.svg#ic-tabler-search-outline"></use></svg>
+          <input id="noteSearch" type="text" placeholder="搜索笔记标题、标签或正文" autocomplete="off" spellcheck="false" aria-label="搜索笔记" role="combobox" aria-expanded="false" aria-controls="searchResults" aria-autocomplete="list">
+          <button class="search-clear" id="searchClear" type="button" aria-label="清空搜索" title="清空搜索" hidden>
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg>
+          </button>
+          <button class="search-esc" id="searchCloseBtn" type="button" aria-label="关闭搜索" title="关闭搜索 (Esc)">Esc</button>
+        </div>
+        <div class="search-meta">
+          <span id="searchSummary" role="status" aria-live="polite">全部笔记</span>
+          <span class="search-hint"><kbd>↑</kbd><kbd>↓</kbd> 选择 <i>·</i> <kbd>Enter</kbd> 打开</span>
+        </div>
+        <div class="search-results" id="searchResults" role="listbox" aria-label="搜索结果"></div>
+      </section>
+    </div>
+
+    <section class="popover workspace-filter-pop" id="workspaceFilterPop" role="menu" aria-label="筛选笔记" hidden>
+      <div class="filter-pop-group" role="group" aria-labelledby="workspaceFilterLabel">
+        <span class="filter-pop-label" id="workspaceFilterLabel">筛选笔记</span>
+        <button class="filter-pop-item is-selected" type="button" role="menuitemradio" aria-checked="true" data-note-filter-option="all">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-menu-outline"></use></svg>
+          <span class="filter-pop-text">全部笔记</span>
+          <svg class="icon filter-pop-check" aria-hidden="true"><use href="icons.svg#ic-tabler-check-outline"></use></svg>
+        </button>
+        <button class="filter-pop-item" id="workspaceReviewOption" type="button" role="menuitemradio" aria-checked="false" aria-haspopup="menu" aria-expanded="false" aria-controls="workspaceReviewPop" data-note-filter-option="review">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-list-check-outline"></use></svg>
+          <span class="filter-pop-text">仅显示评审</span>
+          <span class="filter-pop-count" id="workspaceFilterCount" data-filter-count="review" aria-label="3 篇笔记">3</span>
+          <svg class="icon filter-pop-check" aria-hidden="true"><use href="icons.svg#ic-tabler-check-outline"></use></svg>
+        </button>
+      </div>
+      <div class="popover filter-sub-pop" id="workspaceReviewPop" role="menu" aria-labelledby="workspaceReviewFilterLabel" hidden>
+        <span class="filter-pop-label" id="workspaceReviewFilterLabel">评审显示分类</span>
+        <div class="filter-pop-group" role="group" aria-labelledby="workspaceReviewFilterLabel">
+          <button class="filter-pop-item" type="button" role="menuitemradio" aria-checked="false" data-note-filter-option="due">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-shield-exclamation-outline"></use></svg>
+            <span class="filter-pop-text">待复核</span>
+            <span class="filter-pop-count" data-filter-count="due">2</span>
+            <svg class="icon filter-pop-check" aria-hidden="true"><use href="icons.svg#ic-tabler-check-outline"></use></svg>
+          </button>
+          <button class="filter-pop-item" type="button" role="menuitemradio" aria-checked="false" data-note-filter-option="unverified">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-shield-plus-outline"></use></svg>
+            <span class="filter-pop-text">未核实</span>
+            <span class="filter-pop-count" data-filter-count="unverified">0</span>
+            <svg class="icon filter-pop-check" aria-hidden="true"><use href="icons.svg#ic-tabler-check-outline"></use></svg>
+          </button>
+          <button class="filter-pop-item" type="button" role="menuitemradio" aria-checked="false" data-note-filter-option="expired">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-clock-check-outline"></use></svg>
+            <span class="filter-pop-text">已过期</span>
+            <span class="filter-pop-count" data-filter-count="expired">0</span>
+            <svg class="icon filter-pop-check" aria-hidden="true"><use href="icons.svg#ic-tabler-check-outline"></use></svg>
+          </button>
+          <button class="filter-pop-item" type="button" role="menuitemradio" aria-checked="false" data-note-filter-option="inactive">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-folder-outline"></use></svg>
+            <span class="filter-pop-text">非活跃</span>
+            <span class="filter-pop-count" data-filter-count="inactive">0</span>
+            <svg class="icon filter-pop-check" aria-hidden="true"><use href="icons.svg#ic-tabler-check-outline"></use></svg>
+          </button>
+          <button class="filter-pop-item" type="button" role="menuitemradio" aria-checked="false" data-note-filter-option="link">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-link-outline"></use></svg>
+            <span class="filter-pop-text">断链/引用</span>
+            <span class="filter-pop-count" data-filter-count="link">1</span>
+            <svg class="icon filter-pop-check" aria-hidden="true"><use href="icons.svg#ic-tabler-check-outline"></use></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="popover tab-manager-pop" id="tabManagerPop" role="dialog" aria-label="管理标签页" hidden>
+      <div class="tab-manager-head">
+        <div class="tab-manager-heading">
+          <span class="tab-manager-title">标签页</span>
+          <span class="tab-manager-count" id="tabManagerCount">3 个已打开</span>
+        </div>
+        <button class="mini-btn" type="button" data-close-pop aria-label="关闭标签页管理">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-x-outline"></use></svg>
+        </button>
+      </div>
+      <div class="tab-manager-list" id="tabManagerList" role="list"></div>
+      <div class="tab-manager-actions">
+        <button class="tab-manager-action is-new-note" id="tabManagerNewNoteBtn" type="button" data-tab-manager-action="new-note">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tabler-file-plus-outline"></use></svg>
+          <span>新建笔记</span>
+        </button>
+        <button class="tab-manager-action" id="tabCloseOthersBtn" type="button" data-tab-manager-action="close-others">关闭其它标签页</button>
+        <button class="tab-manager-action" id="tabReopenBtn" type="button" data-tab-manager-action="reopen">重新打开已关闭的标签页</button>
+      </div>
+    </section>
+
+    <div class="popover tab-context-menu" id="tabContextMenu" role="menu" aria-label="标签页操作" hidden></div>
+
+    <div class="dialog-backdrop" id="confirmDialog" hidden>
+      <section class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialogTitle" aria-describedby="dialogDesc">
+        <span class="dialog-mark" aria-hidden="true">
+          <svg class="icon"><use href="icons.svg#ic-tabler-arrow-back-up-outline"></use></svg>
+        </span>
+        <h2 id="dialogTitle">还原到上次保存？</h2>
+        <p id="dialogDesc">尚未保存的修改会丢失，这一步无法撤销。</p>
+        <div class="dialog-actions">
+          <button class="btn-quiet" type="button" id="dialogCancel">取消</button>
+          <button class="btn-warm" type="button" id="dialogConfirm">还原</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="editor.js"></script>
+</body>
+</html>

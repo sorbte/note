@@ -916,34 +916,88 @@ fn resolve_standard_target<'a>(
         .map(|doc| (*doc, normalized))
 }
 
-fn wiki_matches<'a>(sources: &[&'a SourceDoc], target: &str) -> Vec<&'a SourceDoc> {
+/// Precomputed case-folded lookup tables for wiki-style links. A large vault
+/// can contain thousands of links; scanning every note for each link makes
+/// graph construction quadratic, while this keeps each lookup proportional to
+/// the number of candidates sharing a stem/title/alias.
+struct WikiLookup {
+    by_stem_lower: HashMap<String, Vec<usize>>,
+    by_title_lower: HashMap<String, Vec<usize>>,
+    by_alias_lower: HashMap<String, Vec<usize>>,
+    path_without_ext_lower: Vec<String>,
+}
+
+impl WikiLookup {
+    fn new(sources: &[&SourceDoc]) -> Self {
+        let mut by_stem_lower: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_title_lower: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_alias_lower: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut path_without_ext_lower = Vec::with_capacity(sources.len());
+        for (index, doc) in sources.iter().enumerate() {
+            let file_name = doc.path.rsplit('/').next().unwrap_or(&doc.path);
+            let stem = file_name.strip_suffix(".md").unwrap_or(file_name);
+            by_stem_lower
+                .entry(stem.to_lowercase())
+                .or_default()
+                .push(index);
+            by_title_lower
+                .entry(doc.title.trim().to_lowercase())
+                .or_default()
+                .push(index);
+            for alias in &doc.aliases {
+                by_alias_lower
+                    .entry(alias.trim().to_lowercase())
+                    .or_default()
+                    .push(index);
+            }
+            let path_without_ext = doc.path.strip_suffix(".md").unwrap_or(&doc.path);
+            path_without_ext_lower.push(path_without_ext.to_lowercase());
+        }
+        Self {
+            by_stem_lower,
+            by_title_lower,
+            by_alias_lower,
+            path_without_ext_lower,
+        }
+    }
+}
+
+fn wiki_matches<'a>(
+    sources: &[&'a SourceDoc],
+    lookup: &WikiLookup,
+    target: &str,
+) -> Vec<&'a SourceDoc> {
     let normalized_target = target.trim().trim_end_matches(".md").replace('\\', "/");
     let lower_target = normalized_target.to_lowercase();
     let has_slash = normalized_target.contains('/');
-    let mut matches: Vec<&SourceDoc> = Vec::new();
-    for doc in sources {
-        let file_name = doc.path.rsplit('/').next().unwrap_or(&doc.path);
-        let stem = file_name.strip_suffix(".md").unwrap_or(file_name);
-        let stem_without_ext_lower = stem.to_lowercase();
-        let path_without_ext = doc.path.strip_suffix(".md").unwrap_or(&doc.path);
-        let name_match = if has_slash {
-            path_without_ext.eq_ignore_ascii_case(&normalized_target)
-                || path_without_ext
-                    .to_lowercase()
-                    .ends_with(&format!("/{lower_target}"))
-        } else {
-            stem_without_ext_lower == lower_target
+    let mut matched: BTreeSet<usize> = BTreeSet::new();
+    if has_slash {
+        let Some(last_segment) = normalized_target.rsplit('/').next() else {
+            return Vec::new();
         };
-        let title_match = doc.title.trim().to_lowercase() == lower_target;
-        let alias_match = doc
-            .aliases
-            .iter()
-            .any(|alias| alias.trim().to_lowercase() == lower_target);
-        if name_match || title_match || alias_match {
-            matches.push(doc);
+        if let Some(candidates) = lookup.by_stem_lower.get(&last_segment.to_lowercase()) {
+            let suffix = format!("/{lower_target}");
+            for &index in candidates {
+                let doc = sources[index];
+                let path_without_ext = doc.path.strip_suffix(".md").unwrap_or(&doc.path);
+                let name_match = path_without_ext.eq_ignore_ascii_case(&normalized_target)
+                    || lookup.path_without_ext_lower[index].ends_with(&suffix);
+                if name_match {
+                    matched.insert(index);
+                }
+            }
         }
+    } else if let Some(candidates) = lookup.by_stem_lower.get(&lower_target) {
+        // Bucket membership is exactly the no-slash name_match condition.
+        matched.extend(candidates.iter().copied());
     }
-    matches
+    if let Some(candidates) = lookup.by_title_lower.get(&lower_target) {
+        matched.extend(candidates.iter().copied());
+    }
+    if let Some(candidates) = lookup.by_alias_lower.get(&lower_target) {
+        matched.extend(candidates.iter().copied());
+    }
+    matched.into_iter().map(|index| sources[index]).collect()
 }
 
 fn resolve_heading(doc: &SourceDoc, anchor: &str) -> std::result::Result<HeadingInfo, bool> {
@@ -968,12 +1022,19 @@ fn resolve_heading(doc: &SourceDoc, anchor: &str) -> std::result::Result<Heading
 
 /// Build the complete derived graph and diagnostics from parsed source docs.
 pub fn build_link_graph(sources: &[SourceDoc]) -> LinkGraph {
-    let mut sorted: Vec<&SourceDoc> = sources.iter().collect();
+    build_link_graph_refs(sources.iter())
+}
+
+/// Borrowing variant for callers that already keep source docs in a map or
+/// collection and would otherwise clone every document just to build a graph.
+pub fn build_link_graph_refs<'a>(sources: impl IntoIterator<Item = &'a SourceDoc>) -> LinkGraph {
+    let mut sorted: Vec<&SourceDoc> = sources.into_iter().collect();
     sorted.sort_by(|a, b| a.path.cmp(&b.path));
     let mut sources_by_path: HashMap<&str, &SourceDoc> = HashMap::new();
     for doc in &sorted {
         sources_by_path.insert(doc.path.as_str(), *doc);
     }
+    let wiki_lookup = WikiLookup::new(&sorted);
     let nodes: Vec<GraphNode> = sorted
         .iter()
         .map(|doc| GraphNode {
@@ -1063,7 +1124,7 @@ pub fn build_link_graph(sources: &[SourceDoc]) -> LinkGraph {
                     }
                 }
                 LinkKind::Wikilink | LinkKind::BlockRef | LinkKind::Embed => {
-                    let matches = wiki_matches(&sorted, &raw.target_note);
+                    let matches = wiki_matches(&sorted, &wiki_lookup, &raw.target_note);
                     if matches.len() == 1 {
                         target_doc = Some(matches[0]);
                         resolved.target_path = Some(matches[0].path.clone());
@@ -1287,7 +1348,8 @@ fn dfs_cycles<'a>(
 /// Resolve a link target against a fresh graph; useful for `doctor` and move.
 pub fn resolve_wikilink_name(sources: &[SourceDoc], target: &str) -> Vec<String> {
     let refs: Vec<&SourceDoc> = sources.iter().collect();
-    wiki_matches(&refs, target)
+    let lookup = WikiLookup::new(&refs);
+    wiki_matches(&refs, &lookup, target)
         .into_iter()
         .map(|doc| doc.path.clone())
         .collect()

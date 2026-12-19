@@ -106,13 +106,32 @@ pub fn run_base_job(note: &NoteService, request: &BaseRequest) -> BaseResult {
     } else {
         None
     };
-    let all = browse::collect_all_items(note);
-    let review = browse::review_from_service(note);
+    // Reconcile once for the graph, then derive the full list, review items and
+    // backlinks from that same snapshot. If the graph cannot be produced, keep
+    // the previous independent fallbacks so doctor may still return a report.
+    let (graph_result, all_items, all_error, all_warnings, review) = match note.graph() {
+        Ok(graph) => {
+            let all = browse::collect_all_items_with_graph(note, &graph);
+            let review = browse::review_from_service_with_graph(note, &graph);
+            (Ok(graph), all.items, all.error, all.warnings, review)
+        }
+        Err(err) => {
+            let all = browse::collect_all_items(note);
+            let review = browse::review_from_service(note);
+            (Err(err), all.items, all.error, all.warnings, review)
+        }
+    };
     let (backlinks, backlinks_error) = match &request.backlinks_target {
         Some(target) => match &target.note_id {
-            Some(id) => match note.backlinks(id, None) {
-                Ok(result) => (Some(result), None),
-                Err(err) => (None, Some(format_core_error(&err))),
+            Some(id) => match &graph_result {
+                Ok(graph) => match note_core::service::backlinks_from_graph(graph, id, None) {
+                    Ok(result) => (Some(result), None),
+                    Err(err) => (None, Some(format_core_error(&err))),
+                },
+                Err(_) => match note.backlinks(id, None) {
+                    Ok(result) => (Some(result), None),
+                    Err(err) => (None, Some(format_core_error(&err))),
+                },
             },
             // Unmanaged notes have no stable id -> no backlinks target.
             None => (None, None),
@@ -122,9 +141,9 @@ pub fn run_base_job(note: &NoteService, request: &BaseRequest) -> BaseResult {
     BaseResult {
         generation: request.generation,
         vault_root: request.vault_root.clone(),
-        all_items: all.items,
-        all_error: all.error,
-        all_warnings: all.warnings,
+        all_items,
+        all_error,
+        all_warnings,
         review,
         backlinks,
         backlinks_error,

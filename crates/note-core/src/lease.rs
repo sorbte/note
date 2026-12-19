@@ -156,6 +156,15 @@ pub fn active_summary(
     id: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<LeaseSummary>> {
+    // Lease records only exist beneath this directory. Avoid two filesystem
+    // probes (revocation marker + record) for every note in a vault that has
+    // never used leases, which is the common read/list path. Only a confirmed
+    // NotFound is a safe shortcut: permission errors or a file at the leases
+    // path must still surface through the normal checks below.
+    match fs::metadata(leases_dir(vault_root)) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        _ => {}
+    }
     if is_revoked(vault_root, id) {
         return Ok(None);
     }

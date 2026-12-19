@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui;
+use eframe::egui::{self, Color32};
 use note_core::config::McpWriteMode;
 use note_core::links::{LinkGraph, ResolvedLink};
 use note_core::model::{Actor, CreateInput, NoteKind};
@@ -17,7 +17,9 @@ use note_runtime::http_host::HttpRuntimeStatus;
 use note_runtime::settings::{DesktopSettings, NavigationTarget};
 use ulid::Ulid;
 
-use crate::browse::{ListPage, ListQuery, NoteListItem, ReviewFilter, ReviewItem, ReviewResult};
+use crate::browse::{
+    ListPage, ListQuery, NoteListItem, ReviewCategory, ReviewFilter, ReviewItem, ReviewResult,
+};
 use crate::editor::EditorMode;
 use crate::graph::{GraphFilter, GraphViewData, build_graph_view};
 use crate::metadata_form::{MetadataForm, VerifyForm, split_tags_input};
@@ -36,6 +38,7 @@ use crate::session::{
 };
 use crate::tray::{TrayAction, TrayHost};
 use crate::ui_widgets::InlineClick;
+use crate::ui_workspace::{TabKind, WorkspaceState, build_note_groups, default_open_groups};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -296,6 +299,9 @@ pub struct NoteApp {
     pub runtime: DesktopRuntime,
     pub vault_root: PathBuf,
     pub view: View,
+    /// Underlying editor/graph view restored after closing an overlay dialog.
+    pub overlay_return_view: View,
+    pub workspace: WorkspaceState,
     pub session: Option<NoteSession>,
     pub default_editor_mode: EditorMode,
     pub metadata_form: Option<MetadataForm>,
@@ -373,6 +379,12 @@ pub struct NoteApp {
     pub last_external_check: Instant,
     pub last_tray_update: Instant,
     pub last_hover_help: bool,
+    /// Idle autosave is enabled only for the real windowed app; headless tests
+    /// construct the same state machine with `false` so their explicit-save
+    /// assertions stay deterministic.
+    pub auto_save_enabled: bool,
+    pub auto_save_due: Option<Instant>,
+    pub auto_save_hash: Option<u64>,
 
     // Background refresh (worker thread). The UI thread only submits requests
     // and polls results; generation + vault checks reject stale results.
@@ -413,7 +425,7 @@ impl NoteApp {
         hidden: bool,
         create_tray: bool,
     ) -> Self {
-        ctx.set_visuals(egui::Visuals::light());
+        crate::ui_theme::setup(ctx);
         let vault_root = runtime.note().vault_root.clone();
         let settings = runtime.settings().clone();
         let stdio = runtime.note().config.mcp.stdio.clone();
@@ -451,6 +463,8 @@ impl NoteApp {
             runtime,
             vault_root,
             view: View::Notes,
+            overlay_return_view: View::Notes,
+            workspace: WorkspaceState::default(),
             session: None,
             default_editor_mode,
             metadata_form: None,
@@ -511,6 +525,9 @@ impl NoteApp {
             last_external_check: Instant::now(),
             last_tray_update: Instant::now(),
             last_hover_help: false,
+            auto_save_enabled: create_tray,
+            auto_save_due: None,
+            auto_save_hash: None,
             refresh_worker,
             refresh_error: refresh_error.take(),
             base_generation: 0,
@@ -937,6 +954,9 @@ impl NoteApp {
             if session.path == path {
                 // Same note: keep the editing buffer intact (even when dirty).
                 self.view = View::Notes;
+                let title = session.title.clone();
+                self.workspace.initialized = true;
+                self.workspace.ensure_note_tab(path, &title);
                 return true;
             }
             if self.any_dirty() {
@@ -948,11 +968,14 @@ impl NoteApp {
         let mode = self.default_editor_mode;
         match NoteSession::open_by_path(&note, path, mode) {
             Ok(session) => {
+                let title = session.title.clone();
                 self.session = Some(session);
                 self.view = View::Notes;
                 self.reset_note_forms();
                 self.highlight_block = focus_block;
                 self.refresh_backlinks();
+                self.workspace.initialized = true;
+                self.workspace.ensure_note_tab(path, &title);
                 self.set_status(format!("已打开：{path}"));
                 true
             }
@@ -975,17 +998,370 @@ impl NoteApp {
     }
 
     pub fn close_session(&mut self) {
+        let closed_path = self.session.as_ref().map(|s| s.path.clone());
+        let closed_tab = self.workspace.active_tab.and_then(|id| {
+            let entry = self.workspace.tab_by_id(id)?;
+            match &entry.kind {
+                crate::ui_workspace::TabKind::Note { path }
+                    if Some(path.as_str()) == closed_path.as_deref() =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            }
+        });
         self.session = None;
         self.reset_note_forms();
         self.backlinks = None;
         self.outbound.clear();
+        if let Some(id) = closed_tab {
+            self.workspace.remove_tab(id);
+            if !self.workspace.is_active_empty() {
+                self.workspace.add_empty_tab();
+            }
+        }
+        self.view = View::Notes;
         self.refresh_graph();
     }
 
     pub fn goto_review(&mut self, filter: ReviewFilter) {
         self.review_filter = filter;
-        self.view = View::Review;
+        self.workspace.filter = crate::ui_workspace::SidebarFilter::from_review_filter(filter);
+        self.view = View::Notes;
         self.refresh_review();
+    }
+
+    /// Save valid pending edits before leaving a note for another tab. Returns
+    /// false (and leaves the current note in place) when the draft is invalid
+    /// or a save conflict occurred.
+    fn can_leave_current_note(&mut self) -> bool {
+        if self.session.is_none() {
+            return true;
+        }
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.conflict.is_some())
+        {
+            self.set_status(
+                "当前笔记有未解决的保存冲突：请先在“更多 → 重新加载 / 查看差异”中处理后再切换标签",
+            );
+            return false;
+        }
+        if self.any_dirty() {
+            let saved = self.save_body_and_metadata();
+            if !saved && self.any_dirty() {
+                self.set_status(format!(
+                    "{}；未切换标签，当前修改仍保留在缓冲区",
+                    self.status_message
+                        .clone()
+                        .unwrap_or_else(|| "自动保存失败".to_string())
+                ));
+                return false;
+            }
+        }
+        true
+    }
+
+    fn leave_note_for_tab(&mut self) {
+        self.session = None;
+        self.reset_note_forms();
+        self.backlinks = None;
+        self.backlinks_error = None;
+        self.outbound.clear();
+        self.editing_block = None;
+        self.workspace.more_menu_open = false;
+        self.workspace.verify_popover_open = false;
+        self.workspace.info_modal_open = false;
+        self.workspace.verify_modal_open = false;
+    }
+
+    /// Remove the currently active empty tab in preparation for replacing it
+    /// with a note or graph tab. The workspace must never be left tab-less:
+    /// callers immediately add/activate the replacement.
+    fn discard_active_empty_tab(&mut self) {
+        if !self.workspace.is_active_empty() {
+            return;
+        }
+        let Some(id) = self.workspace.active_tab else {
+            return;
+        };
+        let was_only_tab = self.workspace.tabs.len() == 1;
+        self.workspace.remove_tab(id);
+        if was_only_tab {
+            if let Some(new_id) = self.workspace.active_tab.take() {
+                self.workspace.tabs.retain(|tab| tab.id != new_id);
+            }
+            self.workspace.active_tab = None;
+        }
+    }
+
+    /// Activate an open tab, persisting valid pending changes first. For an
+    /// empty tab the previous note tab remains open but its in-memory session
+    /// is closed; it can be reopened from its tab at any time.
+    pub fn workspace_activate_tab(&mut self, id: u64) {
+        let Some(tab) = self.workspace.tab_by_id(id).cloned() else {
+            return;
+        };
+        if self.workspace.active_tab == Some(id)
+            && match &tab.kind {
+                TabKind::Note { path } => {
+                    self.view == View::Notes
+                        && self.session.as_ref().is_some_and(|s| s.path == *path)
+                }
+                TabKind::Graph => self.view == View::Graph,
+                TabKind::Empty => self.view == View::Notes && self.session.is_none(),
+            }
+        {
+            return;
+        }
+        if !self.can_leave_current_note() {
+            return;
+        }
+        if self.workspace.is_active_empty() && !matches!(tab.kind, TabKind::Empty) {
+            self.discard_active_empty_tab();
+        }
+        self.workspace.more_menu_open = false;
+        self.workspace.verify_popover_open = false;
+        self.workspace.tab_menu_open = false;
+        self.workspace.info_modal_open = false;
+        self.workspace.verify_modal_open = false;
+        match tab.kind {
+            TabKind::Graph => {
+                self.view = View::Graph;
+                self.workspace.active_tab = Some(id);
+                self.refresh_graph();
+            }
+            TabKind::Empty => {
+                self.leave_note_for_tab();
+                self.view = View::Notes;
+                self.workspace.active_tab = Some(id);
+            }
+            TabKind::Note { path } => {
+                if self.session.as_ref().is_some_and(|s| s.path == path) {
+                    self.view = View::Notes;
+                    self.workspace.active_tab = Some(id);
+                    self.workspace.update_note_title(&path, &tab.title);
+                    return;
+                }
+                self.leave_note_for_tab();
+                if self.open_note_by_path(&path, None) {
+                    self.workspace.active_tab = Some(id);
+                    self.workspace.update_note_title(&path, &tab.title);
+                } else {
+                    self.workspace.active_tab = Some(id);
+                }
+            }
+        }
+    }
+
+    /// Close a tab (note, graph or empty) with the design's fallback rules.
+    pub fn workspace_close_tab(&mut self, id: u64) {
+        let Some(tab) = self.workspace.tab_by_id(id).cloned() else {
+            return;
+        };
+        let was_active = self.workspace.active_tab == Some(id);
+        if was_active {
+            let is_current_note = matches!(
+                &tab.kind,
+                TabKind::Note { path }
+                    if self.session.as_ref().is_some_and(|s| s.path == *path)
+            );
+            if (is_current_note || matches!(tab.kind, TabKind::Graph | TabKind::Empty))
+                && !self.can_leave_current_note()
+            {
+                return;
+            }
+            if is_current_note || (matches!(tab.kind, TabKind::Empty) && self.session.is_some()) {
+                self.leave_note_for_tab();
+            }
+            self.workspace.remove_tab(id);
+            if let Some(next) = self.workspace.active_tab {
+                self.workspace_activate_tab(next);
+            }
+        } else {
+            self.workspace.remove_tab(id);
+        }
+    }
+
+    /// `＋ 新建标签页`: append and activate a blank tab, keeping note tabs open.
+    pub fn workspace_new_empty_tab(&mut self) {
+        if self.workspace.is_active_empty() {
+            self.workspace.add_empty_tab();
+            self.view = View::Notes;
+            return;
+        }
+        if !self.can_leave_current_note() {
+            return;
+        }
+        self.leave_note_for_tab();
+        self.view = View::Notes;
+        self.workspace.add_empty_tab();
+    }
+
+    /// Open or activate the single "链接图谱" tab. An active empty tab is
+    /// replaced in place, as in the design.
+    pub fn workspace_open_graph_tab(&mut self) {
+        if !self.can_leave_current_note() {
+            return;
+        }
+        if self.workspace.is_active_empty() {
+            self.discard_active_empty_tab();
+        }
+        self.workspace.ensure_graph_tab();
+        self.view = View::Graph;
+        self.refresh_graph();
+    }
+
+    /// Open a note from the tree, search results, notifications or a wikilink.
+    /// Existing tabs are activated; a blank tab is replaced in place.
+    pub fn workspace_open_note_path(&mut self, path: &str, title_hint: &str) {
+        if let Some(id) = self
+            .workspace
+            .tabs
+            .iter()
+            .find(|tab| matches!(&tab.kind, TabKind::Note { path: p } if p == path))
+            .map(|tab| tab.id)
+        {
+            self.workspace_activate_tab(id);
+            return;
+        }
+        if !self.can_leave_current_note() {
+            return;
+        }
+        if self.workspace.is_active_empty() {
+            self.discard_active_empty_tab();
+        }
+        self.leave_note_for_tab();
+        self.workspace.initialized = true;
+        if self.open_note_by_path(path, None) && !title_hint.trim().is_empty() {
+            self.workspace.update_note_title(path, title_hint);
+        }
+    }
+
+    pub fn workspace_new_note(&mut self) {
+        self.workspace.tab_menu_open = false;
+        self.open_new_note_dialog();
+    }
+
+    /// Create the initial three-tab workspace once data has arrived. Any
+    /// explicit test/user open before that marks the workspace initialized.
+    pub(crate) fn sync_workspace_tabs(&mut self) {
+        if let Some(session) = &self.session {
+            self.workspace
+                .update_note_title(&session.path, &session.title);
+        }
+        if !self.workspace.groups_initialized && !self.all_items.is_empty() {
+            let groups = build_note_groups(&self.all_items);
+            self.workspace.group_open = default_open_groups(&groups);
+            self.workspace.groups_initialized = true;
+        }
+        if self.workspace.initialized || self.session.is_some() {
+            if self.session.is_some() {
+                self.workspace.initialized = true;
+            }
+            return;
+        }
+        if self.is_refreshing() {
+            return;
+        }
+        // Let an empty vault create one blank tab once the first refresh settled.
+        if self.all_items.is_empty() && self.applied_base_generation == 0 {
+            return;
+        }
+        self.workspace.initialized = true;
+        if self.all_items.is_empty() {
+            self.workspace.add_empty_tab();
+            return;
+        }
+        let items = self.all_items.clone();
+        // Startup tabs favour the most connected notes, then (if still needed)
+        // a note that needs review, then the remaining library order. This
+        // mirrors the design's useful default of opening related notes without
+        // ever hard-coding sample titles.
+        let mut scores: HashMap<String, usize> = HashMap::new();
+        if let Some(graph) = &self.link_graph {
+            for link in &graph.links {
+                *scores.entry(link.source_path.clone()).or_default() += 1;
+                if link.resolved
+                    && let Some(target) = &link.target_path
+                    && target != &link.source_path
+                {
+                    *scores.entry(target.clone()).or_default() += 1;
+                }
+            }
+        }
+        let mut ranked: Vec<usize> = (0..items.len()).collect();
+        ranked.sort_by_key(|&index| {
+            std::cmp::Reverse(scores.get(&items[index].path).copied().unwrap_or(0))
+        });
+        let mut seed_indices: Vec<usize> = Vec::new();
+        for &index in ranked.iter().take(2) {
+            if scores.get(&items[index].path).copied().unwrap_or(0) > 0
+                && !seed_indices.contains(&index)
+            {
+                seed_indices.push(index);
+            }
+        }
+        if seed_indices.len() < 3
+            && let Some(index) = items.iter().position(|item| {
+                !seed_indices.contains(
+                    &items
+                        .iter()
+                        .position(|candidate| candidate.path == item.path)
+                        .unwrap_or(usize::MAX),
+                ) && self.review.items.iter().any(|review| {
+                    review.path.as_deref() == Some(item.path.as_str())
+                        && matches!(
+                            review.category,
+                            ReviewCategory::ReviewDue
+                                | ReviewCategory::Unverified
+                                | ReviewCategory::Expired
+                                | ReviewCategory::Inactive
+                        )
+                })
+            })
+        {
+            seed_indices.push(index);
+        }
+        for index in 0..items.len() {
+            if seed_indices.len() >= 3 {
+                break;
+            }
+            if !seed_indices.contains(&index) {
+                seed_indices.push(index);
+            }
+        }
+        for index in &seed_indices {
+            self.workspace
+                .ensure_note_tab(&items[*index].path, &items[*index].title);
+        }
+        let first = items[seed_indices[0]].path.clone();
+        self.open_note_by_path(&first, None);
+        self.workspace.initialized = true;
+        // Opening the default tab on launch is not a user-initiated toast.
+        self.status_message = None;
+        self.workspace.last_status = None;
+        self.workspace.status_since = None;
+    }
+
+    /// Open the notifications or settings overlay while remembering the
+    /// editor/graph tab underneath, so closing it restores the view intact.
+    pub fn open_overlay(&mut self, view: View) {
+        if !matches!(self.view, View::Settings | View::Notifications) {
+            self.overlay_return_view = self.view;
+        }
+        self.view = view;
+    }
+
+    /// Close the current overlay and return to the view beneath it.
+    pub fn close_overlay(&mut self) {
+        if matches!(self.view, View::Settings | View::Notifications) {
+            self.view = self.overlay_return_view;
+            if matches!(self.view, View::Settings | View::Notifications) {
+                self.view = View::Notes;
+            }
+        }
     }
 
     /// Snapshot the current local body and metadata draft into a pending
@@ -1009,8 +1385,10 @@ impl NoteApp {
 
     /// Notification click: mark read, then jump to the matching review filter.
     pub fn apply_navigation_target(&mut self, target: NavigationTarget) {
-        self.review_filter = review_filter_for_nav(target);
-        self.view = View::Review;
+        let filter = review_filter_for_nav(target);
+        self.review_filter = filter;
+        self.workspace.filter = crate::ui_workspace::SidebarFilter::from_review_filter(filter);
+        self.view = View::Notes;
         self.refresh_review();
         self.set_status(format!("已跳转到评审视图：{}", nav_target_label(target)));
     }
@@ -1244,67 +1622,71 @@ impl NoteApp {
         self.handle_save_outcome(outcome, "保存元数据");
     }
 
-    pub fn submit_verify(&mut self) {
+    pub fn submit_verify(&mut self) -> bool {
         if self.any_dirty() {
             let message = "当前有未保存的正文/元数据修改：请先点击“保存”（或放弃修改）后再标记已核实，避免编辑丢失".to_string();
             self.verify_error = Some(message.clone());
             self.set_status(message);
-            return;
+            return false;
         }
         let input = match self.verify_form.build_input() {
             Ok(input) => input,
             Err(err) => {
                 self.verify_error = Some(err);
-                return;
+                return false;
             }
         };
         let note = self.note();
         let Some(session) = &mut self.session else {
-            return;
+            return false;
         };
         let outcome = session.verify_note(&note, input);
         if let SaveOutcome::Failed(err) = &outcome {
             self.verify_error = Some(err.clone());
         }
-        if self.handle_save_outcome(outcome, "标记已核实") {
+        let ok = self.handle_save_outcome(outcome, "标记已核实");
+        if ok {
             self.verify_form = VerifyForm::default();
             self.verify_error = None;
         }
+        ok
     }
 
-    pub fn submit_trust(&mut self, trusted: bool) {
+    pub fn submit_trust(&mut self, trusted: bool) -> bool {
         if self.any_dirty() {
             let message = "当前有未保存的正文/元数据修改：请先点击“保存”（或放弃修改）后再做信任评审，避免编辑丢失".to_string();
             self.trust_error = Some(message.clone());
             self.set_status(message);
-            return;
+            return false;
         }
         let input = match crate::metadata_form::build_trust_input(trusted, &self.trust_basis) {
             Ok(input) => input,
             Err(err) => {
                 self.trust_error = Some(err);
-                return;
+                return false;
             }
         };
         let note = self.note();
         let Some(session) = &mut self.session else {
-            return;
+            return false;
         };
         let outcome = session.set_trust(&note, input);
         if let SaveOutcome::Failed(err) = &outcome {
             self.trust_error = Some(err.clone());
         }
-        if self.handle_save_outcome(
+        let ok = self.handle_save_outcome(
             outcome,
             if trusted {
                 "信任提升"
             } else {
                 "信任降级"
             },
-        ) {
+        );
+        if ok {
             self.trust_basis.clear();
             self.trust_error = None;
         }
+        ok
     }
 
     /// Archive = save the metadata form with `status: archived` (together with
@@ -1687,6 +2069,7 @@ impl NoteApp {
         match note.create(input, Actor::Human) {
             Ok(created) => {
                 let path = created.note.path.clone();
+                let new_title = created.note.title.clone();
                 self.new_note_open = false;
                 self.new_note_error = None;
                 self.new_note_form = NewNoteForm::fresh();
@@ -1694,7 +2077,12 @@ impl NoteApp {
                 self.set_status(format!("已新建笔记：{path}（默认未核实、未信任）"));
                 if !self.any_dirty() {
                     // Open by path (single-file read); refresh/list work stays async.
-                    self.open_note_by_path(&path, None);
+                    if self.workspace.is_active_empty() {
+                        self.discard_active_empty_tab();
+                    }
+                    if self.open_note_by_path(&path, None) {
+                        self.workspace.update_note_title(&path, &new_title);
+                    }
                 } else {
                     self.set_status(format!(
                         "已新建笔记：{path}；当前笔记有未保存修改，未自动切换（新笔记已出现在列表）"
@@ -2042,6 +2430,79 @@ impl NoteApp {
         }
     }
 
+    /// Debounced autosave for the real windowed app. The design specifies a
+    /// quiet 600 ms debounce; invalid drafts (empty title), conflicts and
+    /// explicit dialogs never autosave. Headless deterministic-save tests keep
+    /// `auto_save_enabled=false`.
+    fn tick_auto_save(&mut self, ctx: &egui::Context) {
+        if !self.auto_save_enabled {
+            return;
+        }
+        let blocking = self.new_note_open
+            || self.pending_confirm.is_some()
+            || self.workspace.info_modal_open
+            || self.workspace.verify_modal_open
+            || self.workspace.trust_modal_open
+            || self.workspace.move_modal_open
+            || self.workspace.delete_modal_open;
+        let Some(session) = self.session.clone() else {
+            self.auto_save_due = None;
+            self.auto_save_hash = None;
+            return;
+        };
+        if blocking || session.conflict.is_some() || !self.any_dirty() {
+            self.auto_save_due = None;
+            self.auto_save_hash = None;
+            return;
+        }
+        let title_empty = self
+            .metadata_form
+            .as_ref()
+            .is_some_and(|form| form.title.trim().is_empty());
+        if title_empty {
+            self.auto_save_due = None;
+            self.auto_save_hash = None;
+            if self.status_message.as_deref() != Some("填写标题后自动保存") {
+                self.set_status("填写标题后自动保存");
+            }
+            return;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        session.buffer.body().hash(&mut hasher);
+        if let Some(form) = &self.metadata_form {
+            format!("{form:?}").hash(&mut hasher);
+        }
+        let signature = hasher.finish();
+        if self.auto_save_hash != Some(signature) {
+            self.auto_save_hash = Some(signature);
+            self.auto_save_due = Some(Instant::now() + Duration::from_millis(650));
+            ctx.request_repaint_after(Duration::from_millis(650));
+            return;
+        }
+        let Some(due) = self.auto_save_due else {
+            return;
+        };
+        let now = Instant::now();
+        if now < due {
+            ctx.request_repaint_after(due - now);
+            return;
+        }
+        let editing_before = self.editing_block;
+        let ok = self.save_body_and_metadata();
+        self.auto_save_due = None;
+        self.auto_save_hash = None;
+        if ok {
+            // Autosave is silent in the design: keep the editor active and
+            // clear the explicit-save toast instead of announcing every tick.
+            self.editing_block = editing_before;
+            self.status_message = None;
+            self.workspace.last_status = None;
+            self.workspace.status_since = None;
+        }
+        ctx.request_repaint();
+    }
+
     /// One-shot OS-level enforcement of hidden startup. Safe to call every
     /// tick/render: after the first call the gate is consumed, so it can never
     /// re-hide a window opened later from the tray.
@@ -2267,6 +2728,201 @@ impl NoteApp {
 }
 
 impl NoteApp {
+    /// The editor/graph view underneath the currently open overlay dialog.
+    pub fn base_view(&self) -> View {
+        match self.view {
+            View::Settings | View::Notifications => match self.overlay_return_view {
+                View::Settings | View::Notifications => View::Notes,
+                other => other,
+            },
+            other => other,
+        }
+    }
+
+    fn render_workspace_body(&mut self, ui: &mut egui::Ui) {
+        let base = self.base_view();
+        let rect = ui.max_rect();
+        let painter = ui.painter();
+        painter.rect_filled(rect, 0.0, crate::ui_theme::CANVAS);
+        // Extremely restrained ambient glows reproduce the design's matte
+        // charcoal backdrop without any chromatic accent.
+        for (center, radius, alpha) in [
+            (
+                egui::pos2(rect.left() + rect.width() * 0.08, rect.top() - 40.0),
+                rect.width() * 0.42,
+                12u8,
+            ),
+            (
+                egui::pos2(rect.right() - 40.0, rect.bottom() + 30.0),
+                rect.width() * 0.36,
+                5u8,
+            ),
+        ] {
+            for i in (1..=5).rev() {
+                let t = i as f32 / 5.0;
+                let r = radius * (0.35 + t * 0.65);
+                ui.painter().circle_filled(
+                    center,
+                    r,
+                    Color32::from_rgba_unmultiplied(
+                        255,
+                        255,
+                        255,
+                        ((alpha as f32) * (1.0 - t) * 0.22).round() as u8,
+                    ),
+                );
+            }
+        }
+
+        let lib_visible = self.workspace.library_visible;
+        let left = rect.left();
+        let right = rect.right();
+        let top = rect.top();
+        let bottom = rect.bottom();
+        let left_w = self.workspace.library_width.clamp(180.0, 340.0);
+
+        let sidebar_rect = egui::Rect::from_min_max(
+            egui::pos2(left + 10.0, top + 10.0),
+            egui::pos2(left + 10.0 + left_w, bottom - 5.0),
+        );
+        if lib_visible {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt("library_rail_ui")
+                    .max_rect(sidebar_rect)
+                    .layout(egui::Layout::top_down(egui::Align::LEFT)),
+                |ui| {
+                    ui.set_clip_rect(sidebar_rect);
+                    self.render_sidebar_panel(ui);
+                },
+            );
+
+            // Draggable gutter between the rail and the paper. Width changes
+            // apply next frame; dragging hard left collapses the library,
+            // double-click restores the 220px design default.
+            let boundary_x = left + 10.0 + left_w;
+            let handle_rect = egui::Rect::from_min_max(
+                egui::pos2(boundary_x - 4.0, top + 6.0),
+                egui::pos2(boundary_x + 8.0, bottom - 5.0),
+            );
+            let resize = ui.interact(
+                handle_rect,
+                egui::Id::unique("library_resizer"),
+                egui::Sense::click_and_drag(),
+            );
+            let resizing = resize.dragged();
+            let resize_hovered = resize.hovered() || resizing;
+            let resize_clicked_twice = resize.double_clicked();
+            let pointer_x = ui.input(|input| input.pointer.interact_pos().map(|pos| pos.x));
+            if resizing {
+                if let Some(x) = pointer_x {
+                    let requested = x - (left + 10.0);
+                    if requested < 160.0 {
+                        self.workspace.library_visible = false;
+                        self.workspace.library_width = 180.0;
+                        self.workspace.filter_popup_open = false;
+                        self.workspace.ai_access_open = false;
+                        self.workspace.tab_menu_open = false;
+                    } else {
+                        self.workspace.library_width = requested.clamp(180.0, 340.0);
+                        self.workspace.filter_popup_open = false;
+                    }
+                }
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            } else if resize_hovered {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if resize_clicked_twice {
+                self.workspace.library_width = 220.0;
+                self.workspace.library_visible = true;
+            }
+            if resize_hovered {
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(boundary_x, top + 20.0),
+                        egui::pos2(boundary_x + 2.0, bottom - 14.0),
+                    ),
+                    egui::CornerRadius::same(1),
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+                );
+            }
+            let _ = resize.on_hover_text("拖动调整书库宽度；继续向左拖可收起；双击恢复 220px");
+        }
+
+        let paper_left = left
+            + if lib_visible {
+                self.workspace.library_width.clamp(180.0, 340.0) + 20.0
+            } else {
+                5.0
+            };
+        let reading = base == View::Notes
+            && !self.workspace.is_active_empty()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.buffer.mode() == EditorMode::Preview);
+        let context_visible = reading && self.workspace.context_visible && (right - left) >= 1180.0;
+        let context_width = 236.0;
+        let context_gap = 5.0;
+        let paper_right = if context_visible {
+            right - 5.0 - context_width - context_gap
+        } else {
+            right - 5.0
+        };
+        let paper_rect = egui::Rect::from_min_max(
+            egui::pos2(paper_left, top),
+            egui::pos2(paper_right, bottom - 5.0),
+        );
+        ui.painter()
+            .add(egui::Shape::Rect(egui::epaint::RectShape::filled(
+                paper_rect,
+                egui::CornerRadius::same(14),
+                crate::ui_theme::PAPER_FLAT,
+            )));
+        paint_rounded_paper(ui.painter(), paper_rect, 14.0);
+
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("paper_content_ui")
+                .max_rect(paper_rect)
+                .layout(egui::Layout::top_down(egui::Align::LEFT)),
+            |ui| {
+                ui.set_clip_rect(paper_rect);
+                match base {
+                    View::Notes => self.render_paper_area(ui, paper_rect),
+                    View::Review => self.render_review_view(ui),
+                    View::Graph => self.render_graph_view(ui),
+                    View::Settings | View::Notifications => {}
+                }
+            },
+        );
+
+        if context_visible {
+            let context_rect = egui::Rect::from_min_max(
+                egui::pos2(paper_rect.right() + context_gap, top),
+                egui::pos2(right - 5.0, bottom - 5.0),
+            );
+            ui.painter()
+                .add(egui::Shape::Rect(egui::epaint::RectShape::filled(
+                    context_rect,
+                    egui::CornerRadius::same(14),
+                    crate::ui_theme::PAPER_FLAT,
+                )));
+            paint_rounded_paper(ui.painter(), context_rect, 14.0);
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt("context_panel_ui")
+                    .max_rect(context_rect)
+                    .layout(egui::Layout::top_down(egui::Align::LEFT)),
+                |ui| {
+                    ui.set_clip_rect(context_rect);
+                    self.render_context_panel(ui, context_rect);
+                },
+            );
+        }
+        let _ = rect;
+    }
+
     /// Render one full frame into the root egui `Ui`. Shared by the eframe
     /// `App::ui` implementation and headless `Context::run_ui` tests.
     pub fn render_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -2276,21 +2932,104 @@ impl NoteApp {
         // Apply ready worker results before drawing so fresh data shows this frame.
         self.poll_refresh_results();
         self.handle_close_request(ctx);
-        self.render_top_bar(ui);
-        self.render_status_bar(ui);
-        self.render_left_sidebar(ui);
-        if self.view == View::Notes {
-            self.render_right_panel(ui);
+        self.sync_workspace_tabs();
+        // Ctrl+K opens the search popup unless a modal or blocking dialog is open.
+        let modal_blocking = self.view == View::Settings
+            || self.view == View::Notifications
+            || self.new_note_open
+            || self.pending_confirm.is_some()
+            || self.workspace.info_modal_open
+            || self.workspace.verify_modal_open;
+        if !modal_blocking
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K))
+        {
+            self.open_search_popup();
         }
-        egui::CentralPanel::default().show(ui, |ui| match self.view {
-            View::Notes => self.render_notes_center(ui),
-            View::Review => self.render_review_view(ui),
-            View::Graph => self.render_graph_view(ui),
-            View::Notifications => self.render_notifications_view(ui),
-            View::Settings => self.render_settings_view(ui),
-        });
+        if !modal_blocking
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S))
+        {
+            if self.session.is_some() {
+                self.save_body_and_metadata();
+            } else {
+                self.set_status("先新建或打开一篇笔记");
+            }
+        }
+        self.tick_auto_save(ctx);
+        egui::Panel::top("titlebar")
+            .exact_size(34.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(crate::ui_theme::CANVAS)
+                    .inner_margin(egui::Margin::ZERO),
+            )
+            .show(ui, |ui| self.render_titlebar(ui));
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(crate::ui_theme::CANVAS)
+                    .inner_margin(egui::Margin::ZERO),
+            )
+            .show(ui, |ui| {
+                self.render_workspace_body(ui);
+                match self.view {
+                    View::Notifications => self.render_notifications_view(ui),
+                    View::Settings => self.render_settings_view(ui),
+                    _ => {}
+                }
+                self.render_workspace_overlays(ctx);
+                self.render_note_popovers(ctx);
+            });
+        if self.status_message != self.workspace.last_status {
+            self.workspace.last_status = self.status_message.clone();
+            self.workspace.status_since = Some(Instant::now());
+        }
+        let show_status = self
+            .workspace
+            .status_since
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(4200));
+        if show_status && !self.new_note_open && self.pending_confirm.is_none() {
+            crate::ui_shell::render_status_toast(ctx, self.status_message.as_deref());
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
         self.render_dialogs(ctx);
         ctx.request_repaint_after(Duration::from_millis(250));
+    }
+}
+
+/// Paint a rounded charcoal card with the design's very subtle vertical
+/// paper gradient, respecting the 14 px outer corner.
+fn paint_rounded_paper(painter: &egui::Painter, rect: egui::Rect, radius: f32) {
+    use crate::ui_theme::{PAPER_BOTTOM, PAPER_MID, PAPER_TOP, lerp_color};
+    let bands = 28usize;
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    for i in 0..bands {
+        let t0 = i as f32 / bands as f32;
+        let t1 = (i + 1) as f32 / bands as f32;
+        let y0 = rect.top() + rect.height() * t0;
+        let y1 = rect.top() + rect.height() * t1;
+        let mid = (t0 + t1) * 0.5;
+        let c = if mid < 0.42 {
+            lerp_color(PAPER_TOP, PAPER_MID, mid / 0.42)
+        } else {
+            lerp_color(PAPER_MID, PAPER_BOTTOM, (mid - 0.42) / 0.58)
+        };
+        let corner_inset = |y: f32| -> f32 {
+            let dy_top = (y - rect.top()).abs();
+            let dy_bottom = (rect.bottom() - y).abs();
+            let dy = dy_top.min(dy_bottom);
+            if dy >= r {
+                0.0
+            } else {
+                let x = r - dy;
+                r - (r * r - x * x).max(0.0).sqrt()
+            }
+        };
+        let inset = corner_inset(y0).max(corner_inset(y1));
+        let band = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + inset, y0),
+            egui::pos2(rect.right() - inset, y1 + 0.5),
+        );
+        painter.rect_filled(band, 0.0, c);
     }
 }
 
@@ -2322,8 +3061,12 @@ pub fn native_options(hidden: bool) -> eframe::NativeOptions {
     let viewport = egui::ViewportBuilder::default()
         .with_title("note")
         .with_app_id("note-desktop")
-        .with_inner_size([1360.0, 860.0])
-        .with_min_inner_size([1024.0, 640.0])
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([1000.0, 640.0])
+        // Draw the 34 px title bar (navigation, tabs, custom monochrome caption
+        // buttons) inside the app; the OS caption bar would otherwise show an
+        // extra "note" header above the design and push the whole layout down.
+        .with_decorations(false)
         .with_visible(!hidden);
     eframe::NativeOptions {
         viewport,

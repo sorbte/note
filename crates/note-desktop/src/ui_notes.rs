@@ -1,11 +1,13 @@
 //! Center panel for the note view: editor toolbar, conflict panel, reading
 //! preview / block editing / whole-body Markdown source mode, and embed cards.
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Vec2,
+};
 use note_core::links::ResolvedLink;
 use note_core::model::{FreshnessStatus, TrustState};
 
-use crate::app::{NoteApp, PendingConfirm};
+use crate::app::{NoteApp, PendingConfirm, View};
 use crate::diff::{DiffOp, diff_stats, line_diff};
 use crate::editor::EditorMode;
 use crate::embed::{EmbedNode, EmbedResolver};
@@ -16,6 +18,13 @@ use crate::metadata_form::{
     freshness_detail, lease_banner_text, trust_state_label, verification_label,
 };
 use crate::session::{ConflictChoice, ConflictInfo};
+use crate::ui_icons::Icon;
+use crate::ui_rich::{RichStyle, rich_inline};
+use crate::ui_theme::{
+    FAINT as T_FAINT, HAIRLINE as T_HAIRLINE, MUTED as T_MUTED, SOFT_ERR_BG as T_SOFT_ERR_BG,
+    SOFT_WARN_BG as T_SOFT_WARN_BG, TEXT as T_TEXT, TEXT_SOFT as T_SOFT, family_bold,
+    family_medium, family_regular,
+};
 use crate::ui_widgets::{
     ACCENT, ACCENT_DARK, CARD_BG, ERR_COLOR, EmbedCardAction, InlineClick, MUTED, OK_COLOR,
     SOFT_ACCENT_BG, SOFT_ERR_BG, SOFT_WARN_BG, WARN_COLOR, badge, banner, inline_ui, muted,
@@ -91,6 +100,1159 @@ impl NoteApp {
         let loader = |path: &str| note.read_by_path(path).ok().map(|read| read.body);
         let resolver = EmbedResolver::new(&graph, &loader);
         resolver.expand(source_path, raw)
+    }
+
+    // ------------------------------------------------------------------
+    // Redesigned paper: 44 px editor bar, centered 720 px reading column,
+    // fixed reading footer and the honest status notices.
+    // ------------------------------------------------------------------
+    pub(crate) fn render_paper_area(&mut self, ui: &mut egui::Ui, paper_rect: Rect) {
+        let Some(session) = self.session.clone() else {
+            self.render_blank_page(ui, paper_rect);
+            return;
+        };
+        if self.workspace.is_active_empty() {
+            self.render_blank_page(ui, paper_rect);
+            return;
+        }
+        let mode = session.buffer.mode();
+        let is_read = mode == EditorMode::Preview;
+        let top = paper_rect.top() + 8.0;
+        let right = paper_rect.right() - 10.0;
+        let more_rect = Rect::from_min_size(Pos2::new(right - 28.0, top), Vec2::splat(28.0));
+        let mut action_right = more_rect.left() - 8.0;
+        let mut verify_rect: Option<Rect> = None;
+        let mut context_rect: Option<Rect> = None;
+        if is_read {
+            let cr = Rect::from_min_size(Pos2::new(action_right - 28.0, top), Vec2::splat(28.0));
+            context_rect = Some(cr);
+            action_right = cr.left() - 5.0;
+            let vr = Rect::from_min_size(Pos2::new(action_right - 28.0, top), Vec2::splat(28.0));
+            verify_rect = Some(vr);
+            action_right = vr.left() - 5.0;
+        }
+        let mode_w = 124.0;
+        let switch_rect = Rect::from_min_size(
+            Pos2::new((action_right - mode_w).max(paper_rect.left() + 250.0), top),
+            Vec2::new(mode_w, 32.0),
+        );
+        let btn_y = switch_rect.top() + 2.0;
+        let btn_w = (mode_w - 5.0) * 0.5;
+        let edit_rect = Rect::from_min_size(
+            Pos2::new(switch_rect.left() + 2.0, btn_y),
+            Vec2::new(btn_w, 28.0),
+        );
+        let read_rect = Rect::from_min_size(
+            Pos2::new(edit_rect.right() + 1.0, btn_y),
+            Vec2::new(btn_w, 28.0),
+        );
+        let edit_active = !is_read;
+        let read_active = is_read;
+        ui.painter().rect_filled(
+            switch_rect,
+            CornerRadius::same(8),
+            Color32::from_rgb(18, 18, 18),
+        );
+        paint_mode_button(ui, edit_rect, Icon::Edit, "编辑", edit_active);
+        paint_mode_button(ui, read_rect, Icon::Eye, "阅读", read_active);
+        if mode == EditorMode::Source {
+            ui.painter().text(
+                Pos2::new(switch_rect.left() - 10.0, switch_rect.center().y),
+                Align2::RIGHT_CENTER,
+                "源码",
+                FontId::new(11.0, family_regular()),
+                T_FAINT,
+            );
+        }
+        let edit_resp = ui.interact(
+            edit_rect,
+            egui::Id::unique("paper_mode_edit"),
+            Sense::click(),
+        );
+        let read_resp = ui.interact(
+            read_rect,
+            egui::Id::unique("paper_mode_read"),
+            Sense::click(),
+        );
+        let edit_clicked = edit_resp.clicked();
+        let read_clicked = read_resp.clicked();
+        let edit_pressed = edit_resp.is_pointer_button_down_on();
+        let read_pressed = read_resp.is_pointer_button_down_on();
+        if edit_pressed {
+            crate::ui_theme::press_feedback(ui, edit_rect, 6, &edit_resp);
+        }
+        if read_pressed {
+            crate::ui_theme::press_feedback(ui, read_rect, 6, &read_resp);
+        }
+        let _ = edit_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let _ = read_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let mut switch_to: Option<EditorMode> = None;
+        if edit_clicked && mode != EditorMode::Wysiwyg {
+            switch_to = Some(EditorMode::Wysiwyg);
+        }
+        if read_clicked && mode != EditorMode::Preview {
+            switch_to = Some(EditorMode::Preview);
+        }
+
+        // More button.
+        let more_resp = ui.interact(more_rect, egui::Id::unique("paper_more"), Sense::click());
+        let more_pressed = more_resp.is_pointer_button_down_on();
+        if more_resp.hovered() || more_pressed || self.workspace.more_menu_open {
+            ui.painter().rect_filled(
+                more_rect,
+                CornerRadius::same(6),
+                Color32::from_rgba_unmultiplied(255, 255, 255, if more_pressed { 34 } else { 20 }),
+            );
+        }
+        Icon::More.paint(
+            ui.painter(),
+            Rect::from_center_size(more_rect.center(), Vec2::splat(16.0)),
+            if more_resp.hovered() || more_pressed || self.workspace.more_menu_open {
+                T_TEXT
+            } else {
+                T_MUTED
+            },
+            1.6,
+        );
+        let more_clicked = more_resp.clicked();
+        if more_pressed {
+            crate::ui_theme::press_feedback(ui, more_rect, 6, &more_resp);
+        }
+        let _ = more_resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("更多：笔记信息与时效、核实与信任、导出、移动、删除等");
+        self.workspace.more_button_rect = Some([
+            more_rect.left(),
+            more_rect.top(),
+            more_rect.right(),
+            more_rect.bottom(),
+        ]);
+        if more_clicked {
+            self.workspace.more_menu_open = !self.workspace.more_menu_open;
+            self.workspace.verify_popover_open = false;
+            self.workspace.filter_popup_open = false;
+            self.workspace.ai_access_open = false;
+        }
+
+        // Reading-only verification and context buttons.
+        if let Some(vr) = verify_rect {
+            let (icon, color) = verification_icon_and_color(&session);
+            let vr_resp = ui.interact(vr, egui::Id::unique("paper_verify"), Sense::click());
+            let vr_pressed = vr_resp.is_pointer_button_down_on();
+            if vr_resp.hovered() || vr_pressed || self.workspace.verify_popover_open {
+                ui.painter().rect_filled(
+                    vr,
+                    CornerRadius::same(6),
+                    Color32::from_rgba_unmultiplied(
+                        255,
+                        255,
+                        255,
+                        if vr_pressed { 30 } else { 15 },
+                    ),
+                );
+            }
+            icon.paint(
+                ui.painter(),
+                Rect::from_center_size(vr.center(), Vec2::splat(16.0)),
+                if vr_resp.hovered() || vr_pressed || self.workspace.verify_popover_open {
+                    T_TEXT
+                } else {
+                    color
+                },
+                1.35,
+            );
+            let verify_tip = match icon {
+                Icon::ShieldCheck => "已核实 · 可信（点击查看核实与信任）",
+                Icon::ShieldExclaim => "待重新评审（点击查看核实与信任）",
+                _ => "未核实（点击查看核实与信任）",
+            };
+            let clicked = vr_resp.clicked();
+            if vr_pressed {
+                crate::ui_theme::press_feedback(ui, vr, 6, &vr_resp);
+            }
+            let _ = vr_resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(verify_tip);
+            self.workspace.verify_button_rect =
+                Some([vr.left(), vr.top(), vr.right(), vr.bottom()]);
+            if clicked {
+                self.workspace.verify_popover_open = !self.workspace.verify_popover_open;
+                self.workspace.more_menu_open = false;
+                self.workspace.filter_popup_open = false;
+                self.workspace.ai_access_open = false;
+            }
+        }
+        if let Some(cr) = context_rect {
+            let cr_resp = ui.interact(cr, egui::Id::unique("paper_context_toggle"), Sense::click());
+            let cr_pressed = cr_resp.is_pointer_button_down_on();
+            if cr_resp.hovered() || cr_pressed || self.workspace.context_visible {
+                ui.painter().rect_filled(
+                    cr,
+                    CornerRadius::same(6),
+                    Color32::from_rgba_unmultiplied(
+                        255,
+                        255,
+                        255,
+                        if cr_pressed {
+                            30
+                        } else if self.workspace.context_visible {
+                            16
+                        } else if cr_resp.hovered() {
+                            12
+                        } else {
+                            0
+                        },
+                    ),
+                );
+            }
+            Icon::PanelRight.paint(
+                ui.painter(),
+                Rect::from_center_size(cr.center(), Vec2::splat(16.0)),
+                if cr_pressed || self.workspace.context_visible {
+                    T_SOFT
+                } else {
+                    T_MUTED
+                },
+                1.5,
+            );
+            let clicked = cr_resp.clicked();
+            if cr_pressed {
+                crate::ui_theme::press_feedback(ui, cr, 6, &cr_resp);
+            }
+            let tip = if self.workspace.context_visible {
+                "隐藏脉络面板"
+            } else {
+                "显示脉络面板"
+            };
+            let _ = cr_resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(tip);
+            if clicked {
+                self.workspace.context_visible = !self.workspace.context_visible;
+                self.workspace.verify_popover_open = false;
+            }
+        }
+
+        // Reading kicker: tag chip + updated time at the left of the bar.
+        if is_read {
+            let tag = session
+                .metadata
+                .as_ref()
+                .and_then(|meta| meta.tags.first().cloned())
+                .unwrap_or_else(|| {
+                    crate::metadata_form::kind_label(
+                        session
+                            .metadata
+                            .as_ref()
+                            .map(|meta| meta.kind)
+                            .unwrap_or(note_core::model::NoteKind::Knowledge),
+                    )
+                    .to_string()
+                });
+            let tag = crate::ui_theme::fit_text(ui, &tag, 11.0, family_regular(), 120.0);
+            let tw = ui
+                .painter()
+                .layout_no_wrap(tag.clone(), FontId::new(11.0, family_regular()), T_TEXT)
+                .size()
+                .x;
+            let chip = Rect::from_min_size(
+                Pos2::new(paper_rect.left() + 16.0, top + 1.0),
+                Vec2::new(tw + 30.0, 22.0),
+            );
+            ui.painter().rect_filled(
+                chip,
+                CornerRadius::same(5),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 17),
+            );
+            ui.painter().circle_filled(
+                Pos2::new(chip.left() + 11.0, chip.center().y),
+                2.0,
+                Color32::from_rgb(217, 217, 217),
+            );
+            ui.painter().text(
+                Pos2::new(chip.left() + 18.0, chip.center().y),
+                Align2::LEFT_CENTER,
+                tag,
+                FontId::new(11.0, family_regular()),
+                T_SOFT,
+            );
+            ui.painter().text(
+                Pos2::new(chip.right() + 9.0, chip.center().y),
+                Align2::LEFT_CENTER,
+                format_updated_label(&session),
+                FontId::new(11.0, family_regular()),
+                T_FAINT,
+            );
+        }
+        if let Some(target) = switch_to {
+            self.switch_editor_mode(target);
+            self.workspace.more_menu_open = false;
+            self.workspace.verify_popover_open = false;
+            ui.ctx().request_repaint();
+            return;
+        }
+
+        let footer_h = 36.0;
+        let content_top = paper_rect.top() + 44.0;
+        let content_bottom = if is_read {
+            paper_rect.bottom() - footer_h
+        } else {
+            paper_rect.bottom() - 2.0
+        };
+        let scroll_rect = Rect::from_min_max(
+            Pos2::new(paper_rect.left(), content_top),
+            Pos2::new(paper_rect.right(), content_bottom),
+        );
+        let interactive = mode == EditorMode::Wysiwyg;
+        let source_path = session.path.clone();
+        let outbound = self.outbound.clone();
+        let blocks = session.buffer.doc().blocks.clone();
+        let mut pending_inline: Option<InlineClick> = None;
+        let mut pending_edit: Option<usize> = None;
+        let mut pending_toggle: Option<(usize, usize)> = None;
+        let mut pending_embed_open: Option<(String, Option<String>)> = None;
+        let mut scroll_to_heading = self.workspace.scroll_to_heading.take();
+
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("paper_scroll_scope")
+                .max_rect(scroll_rect)
+                .layout(egui::Layout::top_down(egui::Align::LEFT)),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("paper_document_scroll")
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                    )
+                    .show(ui, |ui| {
+                        let view_w = ui.available_width().max(120.0);
+                        let col_w = 720.0_f32.min(view_w - 64.0).max(220.0);
+                        let pad = ((view_w - col_w) * 0.5).max(0.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.add_space(pad);
+                            ui.vertical(|ui| {
+                                ui.set_width(col_w);
+                                ui.set_max_width(col_w);
+                                ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
+                                ui.add_space(16.0);
+                                self.render_document_notices(ui, &session);
+                                if self.session.is_none() {
+                                    return;
+                                }
+
+                                // Editable title in edit mode, plain heading in read.
+                                if is_read {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&session.title)
+                                            .size(26.0)
+                                            .family(family_bold())
+                                            .color(Color32::from_rgb(242, 242, 242)))
+                                        .wrap(),
+                                    );
+                                } else {
+                                    if self.metadata_form.is_none() {
+                                        self.metadata_form = session.metadata_form();
+                                    }
+                                    if let Some(form) = self.metadata_form.as_mut() {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut form.title)
+                                                .frame(egui::Frame::NONE)
+                                                .margin(egui::Margin::ZERO)
+                                                .font(FontId::new(26.0, family_bold()))
+                                                .text_color(Color32::from_rgb(242, 242, 242))
+                                                .desired_width(col_w)
+                                                .hint_text(
+                                                    RichText::new("未命名笔记")
+                                                        .size(26.0)
+                                                        .family(family_bold())
+                                                        .color(T_FAINT),
+                                                ),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            RichText::new(&session.title)
+                                                .size(26.0)
+                                                .family(family_bold())
+                                                .color(Color32::from_rgb(242, 242, 242)),
+                                        );
+                                    }
+                                }
+                                ui.add_space(8.0);
+                                let (rule_rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(col_w, 1.0),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect_filled(
+                                    rule_rect,
+                                    0.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 19),
+                                );
+                                ui.add_space(18.0);
+
+                                if mode == EditorMode::Source {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new("Markdown 源码模式 · 整篇正文原样编辑，不含 frontmatter")
+                                                .size(11.0)
+                                                .color(T_FAINT),
+                                        )
+                                        .wrap(),
+                                    );
+                                    ui.add_space(6.0);
+                                    if let Some(live) = self.session.as_mut() {
+                                        let source = live.buffer.source_text_mut();
+                                        ui.add(
+                                            egui::TextEdit::multiline(source)
+                                                .code_editor()
+                                                .desired_rows(28)
+                                                .desired_width(col_w)
+                                                .hint_text("正文 Markdown 源码"),
+                                        );
+                                    }
+                                } else if mode == EditorMode::Wysiwyg {
+                                    // Live rich Markdown editing: one continuous
+                                    // surface with no per-block chrome.
+                                    self.render_live_markdown_editor(ui, col_w);
+                                } else {
+                                    let mut heading_counter = 0usize;
+                                    for (index, block) in blocks.iter().enumerate() {
+                                        if matches!(block.kind, BlockKind::Blank) {
+                                            ui.add_space(10.0);
+                                            continue;
+                                        }
+                                        let heading_index = if matches!(
+                                            block.kind,
+                                            BlockKind::Heading { .. }
+                                        ) {
+                                            let h = heading_counter;
+                                            heading_counter += 1;
+                                            Some(h)
+                                        } else {
+                                            None
+                                        };
+                                        if interactive && self.editing_block == Some(index) {
+                                            self.render_block_edit_frame(ui, index, block);
+                                            continue;
+                                        }
+                                        let block_highlight = self.block_is_highlighted(block);
+                                        let inner = ui.scope(|ui| {
+                                            if block_highlight {
+                                                egui::Frame::NONE
+                                                    .fill(crate::ui_theme::SOFT_ACCENT_BG)
+                                                    .corner_radius(CornerRadius::same(6))
+                                                    .inner_margin(egui::Margin::symmetric(7, 4))
+                                                    .show(ui, |ui| {
+                                                        self.render_block_display_rich(
+                                                            ui,
+                                                            block,
+                                                            &outbound,
+                                                            interactive,
+                                                            index,
+                                                            &source_path,
+                                                            &mut pending_embed_open,
+                                                            &mut pending_toggle,
+                                                        )
+                                                    })
+                                                    .inner
+                                            } else {
+                                                self.render_block_display_rich(
+                                                    ui,
+                                                    block,
+                                                    &outbound,
+                                                    interactive,
+                                                    index,
+                                                    &source_path,
+                                                    &mut pending_embed_open,
+                                                    &mut pending_toggle,
+                                                )
+                                            }
+                                        });
+                                        let _ = inner.response;
+                                        if let Some(click) = inner.inner {
+                                            pending_inline = Some(click);
+                                        }
+                                        let block_rect = inner.response.rect;
+                                        if interactive {
+                                            // Quiet gutter pencil appears only on hover.
+                                            let pointer = ui.ctx().pointer_hover_pos();
+                                            let hovered = pointer.is_some_and(|pos| {
+                                                block_rect.expand2(Vec2::new(8.0, 2.0)).contains(pos)
+                                            });
+                                            let edit_rect = Rect::from_min_size(
+                                                Pos2::new(
+                                                    ui.max_rect().right() + 6.0,
+                                                    block_rect.top() + 2.0,
+                                                ),
+                                                Vec2::splat(24.0),
+                                            );
+                                            let er = ui.interact(
+                                                edit_rect,
+                                                egui::Id::unique(("block_edit_gutter", index)),
+                                                Sense::click(),
+                                            );
+                                            if hovered || er.hovered() {
+                                                if er.hovered() {
+                                                    ui.painter().rect_filled(
+                                                        edit_rect,
+                                                        CornerRadius::same(6),
+                                                        Color32::from_rgba_unmultiplied(
+                                                            255, 255, 255, 20,
+                                                        ),
+                                                    );
+                                                }
+                                                Icon::Edit.paint(
+                                                    ui.painter(),
+                                                    Rect::from_center_size(
+                                                        edit_rect.center(),
+                                                        Vec2::splat(13.0),
+                                                    ),
+                                                    if er.hovered() { T_TEXT } else { T_MUTED },
+                                                    1.45,
+                                                );
+                                            }
+                                            if er.clicked() {
+                                                pending_edit = Some(index);
+                                            }
+                                            if let Some(pos) = pointer
+                                                && block_rect.contains(pos)
+                                                && ui.input(|input| {
+                                                    input.pointer.button_double_clicked(
+                                                        egui::PointerButton::Primary,
+                                                    )
+                                                })
+                                            {
+                                                pending_edit = Some(index);
+                                            }
+                                        }
+                                        if let Some(wanted) = scroll_to_heading
+                                            && heading_index == Some(wanted)
+                                        {
+                                            ui.scroll_to_rect(block_rect, Some(egui::Align::TOP));
+                                            scroll_to_heading = None;
+                                        }
+                                    }
+                                }
+                                ui.add_space(if is_read { 22.0 } else { 28.0 });
+                            });
+                        });
+                    });
+            },
+        );
+        self.workspace.scroll_to_heading = scroll_to_heading;
+
+        // Apply interactions after the scroll area so borrows do not overlap.
+        if let Some((path, block_id)) = pending_embed_open {
+            if let Some(id) = self
+                .workspace
+                .tabs
+                .iter()
+                .find(|tab| matches!(&tab.kind, crate::ui_workspace::TabKind::Note { path: p } if p == &path))
+                .map(|tab| tab.id)
+            {
+                self.workspace_activate_tab(id);
+            } else {
+                self.workspace_open_note_path(&path, "");
+            }
+            self.highlight_block = block_id;
+        }
+        if let Some(click) = pending_inline {
+            self.handle_inline_click(click);
+        }
+        if let Some((block_index, item_index)) = pending_toggle
+            && let Some(live) = self.session.as_mut()
+        {
+            live.buffer.toggle_task(block_index, item_index);
+        }
+        if let Some(index) = pending_edit {
+            self.editing_block = Some(index);
+        }
+
+        if is_read && self.session.is_some() {
+            let any_dirty = self.any_dirty();
+            let empty_title = self
+                .metadata_form
+                .as_ref()
+                .is_some_and(|form| form.title.trim().is_empty());
+            let status = if any_dirty {
+                if empty_title {
+                    "填写标题后自动保存"
+                } else if self.auto_save_due.is_some() {
+                    "正在自动保存…"
+                } else {
+                    "有未保存修改 · Ctrl+S 立即保存"
+                }
+            } else {
+                "已保存到本地"
+            };
+            let foot_y = paper_rect.bottom() - 18.0;
+            let dot = Pos2::new(paper_rect.left() + 18.5, foot_y);
+            if any_dirty {
+                ui.painter().circle_filled(
+                    dot,
+                    3.3,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+                );
+            }
+            ui.painter().circle_filled(
+                dot,
+                2.5,
+                if any_dirty {
+                    Color32::from_rgb(216, 216, 216)
+                } else {
+                    Color32::from_rgb(173, 173, 173)
+                },
+            );
+            ui.painter().text(
+                Pos2::new(dot.x + 9.0, foot_y),
+                Align2::LEFT_CENTER,
+                status,
+                FontId::new(11.0, family_regular()),
+                T_FAINT,
+            );
+            let (count, minutes) = word_stats(&session.buffer.body());
+            let meta_text = format!("{count} 字 · 约 {minutes} 分钟");
+            ui.painter().text(
+                Pos2::new(paper_rect.right() - 16.0, foot_y),
+                Align2::RIGHT_CENTER,
+                meta_text,
+                FontId::new(11.0, family_regular()),
+                T_FAINT,
+            );
+        }
+    }
+
+    fn render_document_notices(
+        &mut self,
+        ui: &mut egui::Ui,
+        session: &crate::session::NoteSession,
+    ) {
+        if session.external_deleted {
+            egui::Frame::NONE
+                .fill(T_SOFT_ERR_BG)
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "磁盘上的笔记文件已被删除或移走；本地缓冲区保留用于查看，但保存会失败。如外部文件恢复，会自动重新加载。",
+                            )
+                            .size(12.5)
+                            .color(T_SOFT),
+                        )
+                        .wrap(),
+                    );
+                    if ui.add(egui::Button::new("关闭此笔记（不保存）").frame(false)).clicked() {
+                        self.close_session();
+                    }
+                });
+            ui.add_space(8.0);
+        }
+        if let Some(info) = session.conflict.clone() {
+            if let Some(choice) = self.render_conflict_panel(ui, &info, session) {
+                self.resolve_conflict(choice);
+            }
+            ui.add_space(8.0);
+        }
+        if let Some(lease) = &session.lease {
+            let mut takeover = false;
+            egui::Frame::NONE
+                .fill(T_SOFT_WARN_BG)
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(12, 9))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(lease_banner_text(lease))
+                                    .size(12.0)
+                                    .color(T_SOFT),
+                            )
+                            .wrap(),
+                        );
+                        if ui
+                            .add(egui::Button::new("接管并继续编辑").frame(false))
+                            .clicked()
+                        {
+                            takeover = true;
+                        }
+                    });
+                });
+            ui.add_space(8.0);
+            if takeover {
+                self.take_over_lease();
+            }
+        }
+        if session.unmanaged {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "未纳管笔记：原始 Markdown 按原文保留；可在“更多”中纳管，或先另存副本。",
+                    )
+                    .size(11.5)
+                    .color(T_MUTED),
+                )
+                .wrap(),
+            );
+            ui.add_space(8.0);
+        }
+        // Non-fatal warnings stay available in the note's data model and
+        // verification/trust surfaces; the clean paper itself follows the
+        // design's quiet reading column instead of showing debug disclosures.
+    }
+
+    fn render_blank_page(&mut self, ui: &mut egui::Ui, paper_rect: Rect) {
+        let cx = paper_rect.center().x;
+        let cy = paper_rect.center().y;
+        let mark_center = Pos2::new(cx, cy - 126.0);
+        let mark = Rect::from_center_size(mark_center, Vec2::splat(52.0));
+        ui.painter().rect_filled(
+            mark,
+            CornerRadius::same(14),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+        );
+        Icon::FilePlus.paint(
+            ui.painter(),
+            Rect::from_center_size(mark.center(), Vec2::splat(23.0)),
+            T_SOFT,
+            1.5,
+        );
+        ui.painter().text(
+            Pos2::new(cx, cy - 78.0),
+            Align2::CENTER_CENTER,
+            "从一张空白的纸开始",
+            FontId::new(17.0, family_medium()),
+            T_TEXT,
+        );
+        ui.painter().text(
+            Pos2::new(cx, cy - 48.0),
+            Align2::CENTER_CENTER,
+            "这里还没有内容。写下一条新的笔记，或从书库打开一篇。",
+            FontId::new(13.0, family_regular()),
+            T_MUTED,
+        );
+        let primary = Rect::from_center_size(Pos2::new(cx, cy + 6.0), Vec2::new(142.0, 44.0));
+        let primary_resp = ui.interact(primary, egui::Id::unique("blank_new_note"), Sense::click());
+        let primary_hovered = primary_resp.hovered();
+        let primary_pressed = primary_resp.is_pointer_button_down_on();
+        ui.painter().rect_filled(
+            primary,
+            CornerRadius::same(10),
+            if primary_pressed {
+                Color32::from_rgb(204, 204, 204)
+            } else if primary_hovered {
+                Color32::from_rgb(249, 249, 249)
+            } else {
+                Color32::from_rgb(236, 236, 236)
+            },
+        );
+        Icon::FilePlus.paint(
+            ui.painter(),
+            Rect::from_center_size(
+                Pos2::new(primary.left() + 35.0, primary.center().y),
+                Vec2::splat(17.0),
+            ),
+            Color32::from_rgb(20, 20, 20),
+            1.6,
+        );
+        ui.painter().text(
+            Pos2::new(primary.left() + 59.0, primary.center().y),
+            Align2::LEFT_CENTER,
+            "新建笔记",
+            FontId::new(14.0, family_medium()),
+            Color32::from_rgb(20, 20, 20),
+        );
+        let new_clicked = primary_resp.clicked();
+        if primary_pressed {
+            crate::ui_theme::press_feedback(ui, primary, 10, &primary_resp);
+        }
+        let _ = primary_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+        let graph_rect =
+            Rect::from_center_size(Pos2::new(cx - 50.0, cy + 72.0), Vec2::new(94.0, 36.0));
+        let notify_rect =
+            Rect::from_center_size(Pos2::new(cx + 50.0, cy + 72.0), Vec2::new(94.0, 36.0));
+        let gr = ui.interact(graph_rect, egui::Id::unique("blank_graph"), Sense::click());
+        let nr = ui.interact(
+            notify_rect,
+            egui::Id::unique("blank_notify"),
+            Sense::click(),
+        );
+        let gr_hovered = gr.hovered();
+        let nr_hovered = nr.hovered();
+        let gr_pressed = gr.is_pointer_button_down_on();
+        let nr_pressed = nr.is_pointer_button_down_on();
+        for (rect, icon, label, hovered) in [
+            (graph_rect, Icon::Graph, "图谱", gr_hovered || gr_pressed),
+            (notify_rect, Icon::Bell, "通知", nr_hovered || nr_pressed),
+        ] {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(8),
+                Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 24 } else { 14 }),
+            );
+            let text_w = ui
+                .painter()
+                .layout_no_wrap(
+                    label.to_string(),
+                    FontId::new(13.0, family_regular()),
+                    T_SOFT,
+                )
+                .size()
+                .x;
+            let group_w = 15.0 + 7.0 + text_w;
+            let start = rect.center().x - group_w * 0.5;
+            icon.paint(
+                ui.painter(),
+                Rect::from_center_size(Pos2::new(start + 7.5, rect.center().y), Vec2::splat(15.0)),
+                if hovered { T_TEXT } else { T_SOFT },
+                1.5,
+            );
+            ui.painter().text(
+                Pos2::new(start + 22.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::new(13.0, family_regular()),
+                if hovered { T_TEXT } else { T_SOFT },
+            );
+        }
+        let graph_clicked = gr.clicked();
+        let notify_clicked = nr.clicked();
+        if gr_pressed {
+            crate::ui_theme::press_feedback(ui, graph_rect, 8, &gr);
+        }
+        if nr_pressed {
+            crate::ui_theme::press_feedback(ui, notify_rect, 8, &nr);
+        }
+        let _ = gr.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let _ = nr.on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.painter().text(
+            Pos2::new(cx, cy + 130.0),
+            Align2::CENTER_CENTER,
+            "也可以从左侧笔记树打开已有笔记，或按 Ctrl+K 搜索",
+            FontId::new(12.0, family_regular()),
+            T_FAINT,
+        );
+        if new_clicked {
+            self.open_new_note_dialog();
+        } else if graph_clicked {
+            self.workspace_open_graph_tab();
+        } else if notify_clicked {
+            self.open_overlay(View::Notifications);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_block_display_rich(
+        &self,
+        ui: &mut egui::Ui,
+        block: &Block,
+        outbound: &[ResolvedLink],
+        interactive: bool,
+        block_index: usize,
+        source_path: &str,
+        pending_embed_open: &mut Option<(String, Option<String>)>,
+        pending_toggle: &mut Option<(usize, usize)>,
+    ) -> Option<InlineClick> {
+        let mut click: Option<InlineClick> = None;
+        match &block.kind {
+            BlockKind::Blank => {}
+            BlockKind::Heading { level, text } => {
+                let (visible, _id) = strip_trailing_block_id(text);
+                let (size, before) = match level {
+                    1 => (26.0, 12.0),
+                    2 => (20.0, 14.0),
+                    3 => (17.0, 10.0),
+                    4 => (15.5, 8.0),
+                    5 => (14.5, 6.0),
+                    _ => (14.0, 4.0),
+                };
+                ui.add_space(before);
+                click = rich_inline(ui, &visible, RichStyle::heading(size), outbound);
+                if *level == 2 {
+                    ui.add_space(7.0);
+                    let (r, _) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(r, 0.0, T_HAIRLINE);
+                    ui.add_space(9.0);
+                } else {
+                    ui.add_space(6.0);
+                }
+            }
+            BlockKind::Paragraph { text } => {
+                let (visible, _id) = strip_trailing_block_id(text);
+                click = rich_inline(ui, &visible, RichStyle::body(14.0), outbound);
+                ui.add_space(14.0);
+            }
+            BlockKind::UnorderedList { items } => {
+                for item in items {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.add_space(item.indent.chars().count() as f32 * 16.0);
+                        let (mark, _) =
+                            ui.allocate_exact_size(Vec2::new(12.0, 24.0), Sense::hover());
+                        ui.painter().circle_filled(
+                            Pos2::new(mark.left() + 6.0, mark.top() + 12.0),
+                            2.0,
+                            T_MUTED,
+                        );
+                        if let Some(c) = rich_inline(
+                            ui,
+                            &item.text,
+                            RichStyle {
+                                line_height: 24.0 / 14.0,
+                                ..RichStyle::body(14.0)
+                            },
+                            outbound,
+                        ) {
+                            click = Some(c);
+                        }
+                    });
+                    ui.add_space(2.0);
+                }
+                ui.add_space(10.0);
+            }
+            BlockKind::OrderedList { items } => {
+                for item in items {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.add_space(item.indent.chars().count() as f32 * 16.0);
+                        let (mark, _) =
+                            ui.allocate_exact_size(Vec2::new(20.0, 24.0), Sense::hover());
+                        ui.painter().text(
+                            Pos2::new(mark.right() - 3.0, mark.top() + 12.0),
+                            Align2::RIGHT_CENTER,
+                            format!("{}{}", item.number, item.delimiter),
+                            FontId::new(13.0, family_regular()),
+                            T_MUTED,
+                        );
+                        if let Some(c) = rich_inline(
+                            ui,
+                            &item.text,
+                            RichStyle {
+                                line_height: 24.0 / 14.0,
+                                ..RichStyle::body(14.0)
+                            },
+                            outbound,
+                        ) {
+                            click = Some(c);
+                        }
+                    });
+                    ui.add_space(2.0);
+                }
+                ui.add_space(10.0);
+            }
+            BlockKind::TaskList { items } => {
+                for (item_index, item) in items.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.add_space(item.indent.chars().count() as f32 * 16.0);
+                        let (box_rect, resp) = ui.allocate_exact_size(
+                            Vec2::splat(24.0),
+                            if interactive {
+                                Sense::click()
+                            } else {
+                                Sense::hover()
+                            },
+                        );
+                        let visual = Rect::from_center_size(box_rect.center(), Vec2::splat(16.0));
+                        if item.checked {
+                            ui.painter().rect_filled(
+                                visual,
+                                CornerRadius::same(4),
+                                Color32::from_rgb(238, 238, 238),
+                            );
+                            Icon::CheckBold.paint(
+                                ui.painter(),
+                                Rect::from_center_size(visual.center(), Vec2::splat(12.0)),
+                                Color32::from_rgb(22, 22, 22),
+                                2.0,
+                            );
+                        } else {
+                            ui.painter().rect_stroke(
+                                visual,
+                                CornerRadius::same(4),
+                                egui::Stroke::new(
+                                    1.5,
+                                    if interactive && resp.hovered() {
+                                        Color32::from_rgb(167, 167, 167)
+                                    } else {
+                                        Color32::from_rgb(111, 111, 111)
+                                    },
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if interactive && resp.clicked() {
+                            *pending_toggle = Some((block_index, item_index));
+                        }
+                        if interactive {
+                            let _ = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        }
+                        if let Some(c) =
+                            rich_inline(ui, &item.text, RichStyle::task(item.checked), outbound)
+                        {
+                            click = Some(c);
+                        }
+                    });
+                    ui.add_space(2.0);
+                }
+                ui.add_space(12.0);
+            }
+            BlockKind::CodeFence { info, code, .. } => {
+                ui.add_space(4.0);
+                if !info.trim().is_empty() {
+                    ui.add(egui::Label::new(
+                        RichText::new(info.trim()).size(11.0).color(T_FAINT),
+                    ));
+                    ui.add_space(4.0);
+                }
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(20, 20, 20))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(if code.is_empty() { " " } else { code.as_str() })
+                                    .monospace()
+                                    .size(12.5)
+                                    .color(T_SOFT),
+                            )
+                            .wrap(),
+                        );
+                    });
+                ui.add_space(14.0);
+            }
+            BlockKind::Quote { lines } => {
+                ui.add_space(2.0);
+                let inner = egui::Frame::NONE
+                    .inner_margin(egui::Margin {
+                        left: 16,
+                        right: 0,
+                        top: 2,
+                        bottom: 2,
+                    })
+                    .show(ui, |ui| {
+                        for line in lines {
+                            if let Some(c) = rich_inline(ui, line, RichStyle::quote(14.0), outbound)
+                            {
+                                click = Some(c);
+                            }
+                        }
+                    });
+                let rect = inner.response.rect;
+                if rect.height() > 4.0 {
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(
+                            Pos2::new(rect.left(), rect.top() + 2.0),
+                            Pos2::new(rect.left() + 3.0, rect.bottom() - 2.0),
+                        ),
+                        CornerRadius::same(1),
+                        Color32::from_rgb(74, 74, 74),
+                    );
+                }
+                ui.add_space(14.0);
+            }
+            BlockKind::Table(table) => {
+                egui::ScrollArea::horizontal()
+                    .id_salt(("table_display_rich", block_index))
+                    .show(ui, |ui| {
+                        egui::Grid::new(("table_grid_rich", block_index))
+                            .striped(true)
+                            .spacing([18.0, 8.0])
+                            .show(ui, |ui| {
+                                for (col, cell) in table.header.iter().enumerate() {
+                                    let align = table
+                                        .alignments
+                                        .get(col)
+                                        .copied()
+                                        .unwrap_or(ColumnAlign::Default);
+                                    table_cell_label(ui, cell, true, align);
+                                }
+                                ui.end_row();
+                                for row in &table.rows {
+                                    for (col, cell) in row.iter().enumerate() {
+                                        let align = table
+                                            .alignments
+                                            .get(col)
+                                            .copied()
+                                            .unwrap_or(ColumnAlign::Default);
+                                        table_cell_label(ui, cell, false, align);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    });
+                ui.add_space(12.0);
+            }
+            BlockKind::Html { text } => {
+                ui.add_space(2.0);
+                ui.add(egui::Label::new(
+                    RichText::new("原始 HTML · 按文本保留，不执行")
+                        .size(10.5)
+                        .color(T_FAINT),
+                ));
+                ui.add_space(4.0);
+                egui::Frame::NONE
+                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 12))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text).monospace().size(12.0).color(T_SOFT),
+                            )
+                            .wrap(),
+                        );
+                    });
+                ui.add_space(12.0);
+            }
+            BlockKind::IndentedCode { text } => {
+                ui.add_space(2.0);
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(20, 20, 20))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text).monospace().size(12.0).color(T_SOFT),
+                            )
+                            .wrap(),
+                        );
+                    });
+                ui.add_space(12.0);
+            }
+            BlockKind::ThematicBreak => {
+                ui.add_space(14.0);
+                let (r, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().rect_filled(r, 0.0, T_HAIRLINE);
+                ui.add_space(14.0);
+            }
+            BlockKind::Embed { raw } => {
+                let node = self.resolve_embed_for(source_path, raw);
+                ui.add(egui::Label::new(
+                    RichText::new(raw.as_str())
+                        .monospace()
+                        .size(10.5)
+                        .color(T_FAINT),
+                ));
+                if let Some(EmbedCardAction::OpenSource { path, block_id }) =
+                    render_embed_card(ui, &node, 0)
+                {
+                    *pending_embed_open = Some((path, block_id));
+                }
+                ui.add_space(10.0);
+            }
+        }
+        click
     }
 
     fn render_conflict_panel(
@@ -187,7 +1349,7 @@ impl NoteApp {
                         .strong(),
                     );
                     egui::Frame::NONE
-                        .fill(Color32::WHITE)
+                        .fill(Color32::from_rgb(20, 20, 20))
                         .corner_radius(egui::CornerRadius::same(4))
                         .inner_margin(egui::Margin::symmetric(8, 6))
                         .show(ui, |ui| {
@@ -219,6 +1381,7 @@ impl NoteApp {
         choice
     }
 
+    #[allow(dead_code)]
     pub(crate) fn render_notes_center(&mut self, ui: &mut egui::Ui) {
         let Some(session) = self.session.clone() else {
             let mut new_clicked = false;
@@ -714,6 +1877,7 @@ impl NoteApp {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code)]
     fn render_block_display(
         &self,
         ui: &mut egui::Ui,
@@ -996,8 +2160,8 @@ impl NoteApp {
     fn render_block_edit_frame(&mut self, ui: &mut egui::Ui, index: usize, snapshot: &Block) {
         let mut action: Option<BlockEditOutcome> = None;
         egui::Frame::NONE
-            .fill(Color32::from_rgb(244, 248, 255))
-            .stroke(egui::Stroke::new(1.0, ACCENT))
+            .fill(Color32::from_rgb(24, 24, 24))
+            .stroke(egui::Stroke::new(1.0, T_HAIRLINE))
             .corner_radius(egui::CornerRadius::same(6))
             .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
@@ -1120,6 +2284,10 @@ fn strip_trailing_block_id(text: &str) -> (String, Option<String>) {
             }
         }
     }
+}
+
+pub(crate) fn split_block_label(text: &str) -> (String, Option<String>) {
+    strip_trailing_block_id(text)
 }
 
 /// Block-kind specific edit widgets. Only the structured fields are edited;
@@ -1430,4 +2598,77 @@ fn render_table_editor(ui: &mut egui::Ui, table: &mut TableBlock) {
         table.add_column();
     }
     table.normalize_shape();
+}
+
+fn paint_mode_button(ui: &mut egui::Ui, rect: Rect, icon: Icon, label: &str, active: bool) {
+    if active {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(44, 44, 44));
+    } else if ui.rect_contains_pointer(rect) {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(6),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+        );
+    }
+    let color = if active {
+        Color32::from_rgb(245, 245, 245)
+    } else {
+        T_MUTED
+    };
+    icon.paint(
+        ui.painter(),
+        Rect::from_center_size(
+            Pos2::new(rect.left() + 14.5, rect.center().y),
+            Vec2::splat(13.0),
+        ),
+        color,
+        1.45,
+    );
+    ui.painter().text(
+        Pos2::new(rect.left() + 27.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::new(12.0, family_regular()),
+        color,
+    );
+}
+
+fn format_updated_label(session: &crate::session::NoteSession) -> String {
+    let Some(meta) = &session.metadata else {
+        return "刚刚更新".to_string();
+    };
+    let local = meta.updated_at.with_timezone(&chrono::Local);
+    if local.date_naive() == chrono::Local::now().date_naive() {
+        format!("今天 {} 更新", local.format("%H:%M"))
+    } else {
+        format!("{} 更新", local.format("%-m 月 %-d 日"))
+    }
+}
+
+fn verification_icon_and_color(session: &crate::session::NoteSession) -> (Icon, Color32) {
+    if session.trust.effective == TrustState::Trusted {
+        (Icon::ShieldCheck, T_TEXT)
+    } else if session.trust.declared == TrustState::Trusted
+        || matches!(
+            session.freshness,
+            FreshnessStatus::ReviewDue | FreshnessStatus::Expired
+        )
+    {
+        (Icon::ShieldExclaim, T_SOFT)
+    } else {
+        (Icon::ShieldPlus, T_MUTED)
+    }
+}
+
+fn word_stats(body: &str) -> (usize, usize) {
+    let count = body
+        .chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !matches!(c, '#' | '*' | '>' | '`' | '-' | '_' | '[' | ']' | '(' | ')')
+        })
+        .count();
+    let minutes = count.div_ceil(350).max(1);
+    (count, minutes)
 }

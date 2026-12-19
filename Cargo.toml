@@ -6,6 +6,7 @@ members = [
     "crates/note-cli",
     "crates/note-runtime",
     "crates/note-desktop",
+    "crates/note-bench",
 ]
 
 [workspace.package]

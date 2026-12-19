@@ -1,6 +1,8 @@
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::path::Path;
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
 use tantivy::schema::IndexRecordOption;
@@ -13,8 +15,8 @@ use crate::index::{
 };
 use crate::markdown::Note;
 use crate::model::{
-    Actor, FreshnessStatus, InactiveReason, NoteKind, NoteMetadata, TrustAssessment, TrustState,
-    assess_trust, evaluate_freshness,
+    Actor, FreshnessStatus, InactiveReason, NoteKind, NoteMetadata, NoteStatus, TrustAssessment,
+    TrustState, assess_trust, evaluate_freshness,
 };
 use crate::path_safety::resolve_existing_note_path;
 use crate::store::load_note_unchecked;
@@ -53,6 +55,8 @@ pub struct SearchHit {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<NoteStatus>,
     pub snippet: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<NoteKind>,
@@ -68,6 +72,10 @@ pub struct SearchHit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_by: Option<Actor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_at: Option<NaiveDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_basis: Option<String>,
@@ -77,8 +85,15 @@ pub struct SearchHit {
     pub expires_at: Option<NaiveDate>,
     pub score: f32,
     pub unmanaged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Desktop list warnings built from the same source-derived helper as
+    /// `NoteService::read_by_path`; intentionally kept out of the public JSON
+    /// schema (MCP/CLI keep using `warnings`).
+    #[serde(skip)]
+    pub read_warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -358,6 +373,44 @@ fn hit_warnings(
     warnings
 }
 
+/// Heap key ordered so that the worst retained hit (lowest adjusted score,
+/// then lexicographically largest path) is at the top. This lets the search
+/// loop stop once the next raw Tantivy score cannot beat the retained set.
+#[derive(Debug)]
+struct RankedHit {
+    score: f32,
+    path: String,
+    hit: SearchHit,
+}
+
+struct RawCandidate {
+    score: f32,
+    path: String,
+}
+
+impl PartialEq for RankedHit {
+    fn eq(&self, other: &Self) -> bool {
+        self.score.total_cmp(&other.score) == Ordering::Equal && self.path == other.path
+    }
+}
+
+impl Eq for RankedHit {}
+
+impl PartialOrd for RankedHit {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RankedHit {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .score
+            .total_cmp(&self.score)
+            .then_with(|| self.path.cmp(&other.path))
+    }
+}
+
 /// Execute a search against an already-reconciled generation. Source files are
 /// re-read and re-validated after the index snapshot query.
 pub fn search_in_generation(
@@ -395,7 +448,10 @@ pub fn search_in_generation(
         flags,
         today_day,
     )?;
-    let total_matches = count_query(&searcher, base_query.as_ref())?;
+    // TopDocs fetches every live match (bounded by num_docs), so its length is
+    // the exact base-query count and saves a separate full Count pass.
+    let candidates = top_docs_query(&searcher, base_query.as_ref())?;
+    let total_matches = candidates.len();
     let omitted_expired = if flags.include_expired {
         0
     } else {
@@ -451,12 +507,21 @@ pub fn search_in_generation(
         .saturating_sub(total_matches)
     };
 
-    let candidates = top_docs_query(&searcher, base_query.as_ref(), input.limit)?;
     let mut warnings: Vec<String> = Vec::new();
-    let mut enriched: Vec<SearchHit> = Vec::new();
+    let mut retained: BinaryHeap<RankedHit> = BinaryHeap::new();
     let normalized_tags = normalized_query_tags(&input.tags);
+    let terms: Vec<String> = natural_tokens
+        .iter()
+        .chain(code_tokens.iter())
+        .cloned()
+        .collect();
+    // Read only the stored path/id fields for every match, then sort by
+    // (raw score desc, path asc). The path tie-break is the same one used for
+    // final ranking, which makes the early-stop test below exact even for a
+    // large group of equal-score matches.
+    let mut raw_candidates: Vec<RawCandidate> = Vec::with_capacity(candidates.len());
     for (score, address) in candidates {
-        let doc: tantivy::schema::TantivyDocument = match searcher.doc(address) {
+        let doc = match searcher.doc(address) {
             Ok(doc) => doc,
             Err(_) => {
                 warnings.push("an index hit could not be loaded and was skipped".to_string());
@@ -466,6 +531,27 @@ pub fn search_in_generation(
         let Some(path) = path_from_doc(&doc, fields) else {
             continue;
         };
+        raw_candidates.push(RawCandidate { score, path });
+    }
+    raw_candidates.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    for candidate in raw_candidates {
+        let RawCandidate { score, path } = candidate;
+        // Freshness multipliers are all <= 1.0. Because candidates are ordered
+        // by raw score descending and then path ascending, every remaining hit
+        // is bounded by this candidate's raw score: if its score is below the
+        // worst retained adjusted score, or equals it while its path is not
+        // smaller than the worst retained path, nothing later can enter top K.
+        if retained.len() >= input.limit
+            && retained.peek().is_some_and(|worst| {
+                score < worst.score || (score == worst.score && path >= worst.path)
+            })
+        {
+            break;
+        }
         // Never trust an index-supplied path blindly: a tampered/corrupt cache
         // could name `..`, an absolute path or a symlink outside the vault.
         let Ok((relative, _full)) = resolve_existing_note_path(vault_root, &path) else {
@@ -491,43 +577,61 @@ pub fn search_in_generation(
         };
         let parsed = &loaded.parsed;
         let unmanaged = parsed.note.is_none();
-        let (freshness_info, trust, title, summary, kind, tags, applies_to, verified_by, body) =
-            match &parsed.note {
-                Some(Note { metadata, body, .. }) => (
-                    evaluate_freshness(metadata, today),
-                    assess_trust(metadata, body),
-                    metadata.title.clone(),
-                    metadata.summary.clone(),
-                    Some(metadata.kind),
-                    metadata.tags.clone(),
-                    metadata.applies_to.clone(),
-                    metadata.verified_by,
-                    body.clone(),
-                ),
-                None => (
-                    crate::model::FreshnessInfo {
-                        status: FreshnessStatus::Unverified,
-                        inactive_reason: None,
-                        today,
-                    },
-                    TrustAssessment {
-                        effective: TrustState::Untrusted,
-                        declared: TrustState::Untrusted,
-                        reviewed_by: None,
-                        reviewed_at: None,
-                        review_basis: None,
-                        body_digest: None,
-                        invalid_reason: None,
-                    },
-                    parsed.title_fallback.clone(),
-                    None,
-                    None,
-                    Vec::new(),
-                    Vec::new(),
-                    None,
-                    parsed.body.clone(),
-                ),
-            };
+        let (
+            freshness_info,
+            trust,
+            title,
+            summary,
+            kind,
+            tags,
+            applies_to,
+            verified_by,
+            body,
+            status,
+            created_at,
+            updated_at,
+        ) = match &parsed.note {
+            Some(Note { metadata, body, .. }) => (
+                evaluate_freshness(metadata, today),
+                assess_trust(metadata, body),
+                metadata.title.clone(),
+                metadata.summary.clone(),
+                Some(metadata.kind),
+                metadata.tags.clone(),
+                metadata.applies_to.clone(),
+                metadata.verified_by,
+                body.clone(),
+                Some(metadata.status),
+                Some(metadata.created_at),
+                Some(metadata.updated_at),
+            ),
+            None => (
+                crate::model::FreshnessInfo {
+                    status: FreshnessStatus::Unverified,
+                    inactive_reason: None,
+                    today,
+                },
+                TrustAssessment {
+                    effective: TrustState::Untrusted,
+                    declared: TrustState::Untrusted,
+                    reviewed_by: None,
+                    reviewed_at: None,
+                    review_basis: None,
+                    body_digest: None,
+                    invalid_reason: None,
+                },
+                parsed.title_fallback.clone(),
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+                None,
+                parsed.body.clone(),
+                None,
+                None,
+                None,
+            ),
+        };
         // Revalidate the snapshot candidate against source-derived semantics.
         if freshness_info.status == FreshnessStatus::Inactive && !input.include_inactive {
             warnings.push(format!("index hit {relative} became inactive; skipped"));
@@ -566,17 +670,19 @@ pub fn search_in_generation(
             FreshnessStatus::Unverified => score *= 0.90,
             _ => {}
         }
-        let terms: Vec<String> = natural_tokens
-            .iter()
-            .chain(code_tokens.iter())
-            .cloned()
-            .collect();
         let warnings_for_hit = hit_warnings(
             parsed.note.as_ref().map(|note| &note.metadata),
             unmanaged,
             freshness_info.status,
             &trust,
             input.include_untrusted,
+        );
+        let source_warnings = crate::service::NoteService::read_warnings(
+            parsed.note.as_ref(),
+            &parsed.issues,
+            &freshness_info,
+            &trust,
+            unmanaged,
         );
         let (verified_at, verification_basis, review_after, expires_at) = match parsed.note.as_ref()
         {
@@ -588,11 +694,12 @@ pub fn search_in_generation(
             ),
             None => (None, None, None, None),
         };
-        enriched.push(SearchHit {
+        let hit = SearchHit {
             id: parsed.note.as_ref().map(|note| note.metadata.id.clone()),
-            path: relative,
+            path: relative.clone(),
             title,
             summary,
+            status,
             snippet: make_snippet(&body, &terms),
             kind,
             tags,
@@ -602,15 +709,34 @@ pub fn search_in_generation(
             today,
             trust,
             verified_by,
+            created_at,
+            updated_at,
             verified_at,
             verification_basis,
             review_after,
             expires_at,
             score,
             unmanaged,
+            revision: Some(loaded.revision.clone()),
             warnings: warnings_for_hit,
-        });
+            read_warnings: source_warnings,
+        };
+        let ranked = RankedHit {
+            score,
+            path: relative,
+            hit,
+        };
+        if retained.len() < input.limit {
+            retained.push(ranked);
+        } else if retained
+            .peek()
+            .is_some_and(|worst| worst.cmp(&ranked) == Ordering::Greater)
+        {
+            retained.pop();
+            retained.push(ranked);
+        }
     }
+    let mut enriched: Vec<SearchHit> = retained.into_iter().map(|ranked| ranked.hit).collect();
     enriched.sort_by(|a, b| {
         b.score
             .total_cmp(&a.score)

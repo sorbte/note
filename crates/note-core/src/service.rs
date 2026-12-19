@@ -362,7 +362,7 @@ impl NoteService {
         }
     }
 
-    fn read_warnings(
+    pub(crate) fn read_warnings(
         note: Option<&Note>,
         parsed_issues: &[String],
         freshness: &crate::model::FreshnessInfo,
@@ -1686,8 +1686,18 @@ impl NoteService {
 
     pub fn reindex(&self) -> Result<crate::index::IndexStatus> {
         let _guard = self.lock()?;
-        let _ = force_rebuild_locked(&self.vault_root, &self.cache_dir, &self.config)?;
-        index_status_locked(&self.vault_root, &self.cache_dir, &self.config)
+        let outcome = force_rebuild_locked(&self.vault_root, &self.cache_dir, &self.config)?;
+        // A fresh generation contains exactly one document and manifest entry
+        // per indexed source note. Avoid a second full reconcile just to read
+        // back these counts for the status response.
+        Ok(crate::index::IndexStatus {
+            cache_dir: self.cache_dir.to_string_lossy().into_owned(),
+            generation: outcome.generation,
+            format_version: crate::index::FORMAT_VERSION.to_string(),
+            documents: outcome.upserts,
+            manifest_entries: outcome.upserts,
+            tantivy_version: "0.27.0".to_string(),
+        })
     }
 
     pub fn index_status(&self) -> Result<crate::index::IndexStatus> {
@@ -1732,24 +1742,34 @@ impl NoteService {
     ) -> Result<BacklinksResult> {
         let _guard = self.lock()?;
         let outcome = reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)?;
-        let nodes = outcome.graph.node_by_id(target_id);
-        if nodes.is_empty() {
-            return Err(CoreError::not_found(format!(
-                "note not found for backlinks: {target_id}"
-            )));
-        }
-        if nodes.len() > 1 {
-            return Err(CoreError::ambiguous_id(target_id, nodes.len()));
-        }
-        let target_path = nodes[0].path.clone();
-        let backlinks = backlinks_for(&outcome.graph, &target_path, target_block);
-        Ok(BacklinksResult {
-            target_id: target_id.to_string(),
-            target_path,
-            target_block: target_block.map(ToOwned::to_owned),
-            backlinks,
-        })
+        backlinks_from_graph(&outcome.graph, target_id, target_block)
     }
+}
+
+/// Derive backlinks from an already-reconciled graph without another vault
+/// scan. Resolution errors match [`NoteService::backlinks`] exactly.
+pub fn backlinks_from_graph(
+    graph: &LinkGraph,
+    target_id: &str,
+    target_block: Option<&str>,
+) -> Result<BacklinksResult> {
+    let nodes = graph.node_by_id(target_id);
+    if nodes.is_empty() {
+        return Err(CoreError::not_found(format!(
+            "note not found for backlinks: {target_id}"
+        )));
+    }
+    if nodes.len() > 1 {
+        return Err(CoreError::ambiguous_id(target_id, nodes.len()));
+    }
+    let target_path = nodes[0].path.clone();
+    let backlinks = backlinks_for(graph, &target_path, target_block);
+    Ok(BacklinksResult {
+        target_id: target_id.to_string(),
+        target_path,
+        target_block: target_block.map(ToOwned::to_owned),
+        backlinks,
+    })
 }
 
 impl LoadedNote {

@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows 1440x900">
+  <meta name="color-scheme" content="dark">
+  <title>Logo 概念 · note</title>
+  <link rel="stylesheet" href="tokens.css">
+  <style>
+    * { box-sizing: border-box; }
+
+    html, body { width: 100%; height: 100%; }
+
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: var(--canvas);
+      color: var(--text);
+      font-family: var(--font-ui);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    .board {
+      position: relative;
+      isolation: isolate;
+      display: flex;
+      flex-direction: column;
+      gap: clamp(14px, 2vh, 22px);
+      width: 100%;
+      height: 100vh;
+      min-height: 720px;
+      padding: clamp(26px, 4vh, 40px) clamp(28px, 3.4vw, 52px) clamp(18px, 2.6vh, 26px);
+      overflow: hidden;
+      background:
+        radial-gradient(760px 440px at 8% -12%, rgba(255, 255, 255, 0.055), transparent 66%),
+        radial-gradient(700px 520px at 96% 108%, rgba(190, 190, 190, 0.035), transparent 68%),
+        var(--canvas);
+    }
+
+    .board::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      top: -230px;
+      right: -150px;
+      width: 540px;
+      height: 540px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.032), transparent 68%);
+      pointer-events: none;
+    }
+
+    /* ── Masthead ───────────────────────────────────────────── */
+
+    .masthead {
+      display: flex;
+      flex: none;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 32px;
+    }
+
+    .eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: clamp(8px, 1.4vh, 13px);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+    }
+
+    .eyebrow .spark {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--text);
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+    }
+
+    .eyebrow .slash {
+      margin: 0 1px;
+      color: #515151;
+    }
+
+    .title {
+      margin: 0 0 clamp(7px, 1.2vh, 11px);
+      color: var(--text);
+      font-family: var(--font-serif);
+      font-size: 50px;
+      font-weight: 600;
+      line-height: 1.16;
+      letter-spacing: 0.015em;
+    }
+
+    .title .punct {
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .lede {
+      max-width: 700px;
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 14px;
+      font-weight: 400;
+      line-height: 1.75;
+      letter-spacing: 0.005em;
+    }
+
+    .lede .old-word {
+      color: var(--text);
+      font-family: var(--font-serif);
+      font-size: inherit;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+
+    .review {
+      display: flex;
+      flex: none;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 11px;
+      padding-bottom: 3px;
+    }
+
+    .review-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 34px;
+      padding: 0 14px 0 12px;
+      border-radius: 999px;
+      background: var(--paper);
+      color: var(--text-soft);
+      font-size: 12px;
+      font-weight: 450;
+      line-height: 1;
+      letter-spacing: 0.035em;
+      white-space: nowrap;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.065), inset 0 0 0 1px rgba(255, 255, 255, 0.035);
+    }
+
+    .review-pill .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--text);
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+    }
+
+    .review-code {
+      color: var(--text-faint);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1;
+      letter-spacing: 0.11em;
+      opacity: 0.86;
+      white-space: nowrap;
+    }
+
+    /* ── Three directions ───────────────────────────────────── */
+
+    .concepts {
+      display: grid;
+      flex: 1;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(14px, 1.35vw, 20px);
+      min-height: 0;
+    }
+
+    .concept {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      padding: clamp(21px, 2.25vw, 30px) clamp(21px, 2.15vw, 30px) clamp(21px, 2.7vh, 28px);
+      overflow: hidden;
+      border-radius: 26px;
+      color: var(--text);
+      background: linear-gradient(158deg, #1c1c1c 0%, #171717 42%, #121212 100%);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.065),
+        0 26px 64px rgba(0, 0, 0, 0.34);
+    }
+
+    .concept::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(62% 42% at 50% 35%, rgba(255, 255, 255, 0.035), transparent 72%);
+      pointer-events: none;
+    }
+
+    .concept.is-paper {
+      color: #171717;
+      background:
+        radial-gradient(120% 88% at 18% 0%, #fbfaf7 0%, rgba(251, 250, 247, 0) 58%),
+        linear-gradient(155deg, #f4f3ee 0%, #ecebe5 54%, #e3e1d9 100%);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.9),
+        0 34px 76px rgba(0, 0, 0, 0.54);
+    }
+
+    .concept.is-paper::before {
+      background: radial-gradient(circle at 50% 38%, rgba(255, 255, 255, 0.5), transparent 62%);
+    }
+
+    .concept-head {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .index {
+      display: inline-grid;
+      flex: none;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-soft);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+
+    .is-paper .index {
+      background: rgba(23, 23, 23, 0.08);
+      color: #4c4c46;
+      box-shadow: none;
+    }
+
+    .name {
+      display: flex;
+      align-items: baseline;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .name h2 {
+      margin: 0;
+      color: inherit;
+      font-family: var(--font-serif);
+      font-size: 26px;
+      font-weight: 600;
+      line-height: 1.1;
+      letter-spacing: 0.055em;
+      white-space: nowrap;
+    }
+
+    .name .en {
+      color: var(--text-faint);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .is-paper .name .en {
+      color: #6f6e66;
+    }
+
+    .tag {
+      display: inline-flex;
+      flex: none;
+      align-items: center;
+      gap: 6px;
+      height: 26px;
+      margin-left: auto;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-faint);
+      font-size: 11px;
+      font-weight: 450;
+      line-height: 1;
+      letter-spacing: 0.045em;
+      white-space: nowrap;
+    }
+
+    .tag.is-rec {
+      background: #171717;
+      color: #f3f3f3;
+      box-shadow: 0 5px 14px rgba(0, 0, 0, 0.16);
+    }
+
+    .tag.is-rec::before {
+      content: "";
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #f4f4f4;
+    }
+
+    /* Glyphs are alpha masks, so the same black master reads as ink on paper or light on glass. */
+
+    .glyph {
+      display: block;
+      flex: none;
+      background-color: currentColor;
+      -webkit-mask-image: var(--asset);
+      mask-image: var(--asset);
+      -webkit-mask-position: center;
+      mask-position: center;
+      -webkit-mask-repeat: no-repeat;
+      mask-repeat: no-repeat;
+      -webkit-mask-size: contain;
+      mask-size: contain;
+    }
+
+    .fullstop { --asset: url("logo/concepts/fullstop.svg"); }
+    .pages { --asset: url("logo/concepts/open-pages.svg"); }
+    .return { --asset: url("logo/concepts/return-stroke.svg"); }
+
+    .stage {
+      position: relative;
+      display: grid;
+      flex: 1;
+      place-items: center;
+      min-height: 0;
+    }
+
+    .stage::before {
+      content: "";
+      position: absolute;
+      width: clamp(196px, 17vw, 246px);
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.018) 48%, transparent 70%);
+      pointer-events: none;
+    }
+
+    .is-paper .stage::before {
+      background: radial-gradient(circle, rgba(23, 23, 23, 0.055) 0%, rgba(23, 23, 23, 0.015) 48%, transparent 70%);
+    }
+
+    .hero {
+      position: relative;
+      z-index: 1;
+      height: auto;
+      aspect-ratio: 1;
+    }
+
+    .fullstop.hero { width: clamp(192px, 15.15vw, 220px); }
+    .pages.hero { width: clamp(200px, 15.8vw, 228px); }
+    .return.hero { width: clamp(188px, 14.7vw, 212px); }
+
+    .proof {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex: none;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: clamp(6px, 1.2vh, 12px);
+    }
+
+    .sizes {
+      display: flex;
+      align-items: flex-end;
+      gap: clamp(10px, 1.15vw, 16px);
+    }
+
+    .size {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .size small {
+      color: var(--text-faint);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: 0.02em;
+    }
+
+    .is-paper .size small {
+      color: #717068;
+    }
+
+    .g64 { width: 64px; height: 64px; }
+    .g32 { width: 32px; height: 32px; }
+    .g16 { width: 16px; height: 16px; }
+
+    .lockup {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding-bottom: 3px;
+      white-space: nowrap;
+    }
+
+    .glock { width: 34px; height: 34px; }
+
+    .wordmark {
+      color: inherit;
+      font-family: var(--font-serif);
+      font-size: 30px;
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: -0.025em;
+      padding: 2px 8px 4px 2px;
+    }
+
+    .wordmark .period {
+      color: #8d8d8d;
+    }
+
+    .is-paper .wordmark .period {
+      color: #6b6a62;
+    }
+
+    .copy {
+      position: relative;
+      z-index: 1;
+      flex: none;
+      margin-top: clamp(11px, 1.9vh, 18px);
+    }
+
+    .idea {
+      margin: 0 0 7px;
+      color: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1.55;
+      letter-spacing: 0.012em;
+    }
+
+    .desc {
+      max-width: 344px;
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 400;
+      line-height: 1.82;
+      letter-spacing: 0.008em;
+      text-wrap: pretty;
+    }
+
+    .is-paper .desc {
+      color: #5f5e57;
+    }
+
+    .desc code {
+      color: inherit;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      letter-spacing: 0;
+    }
+
+    /* ── Footer ─────────────────────────────────────────────── */
+
+    .board-foot {
+      display: flex;
+      flex: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      color: var(--text-faint);
+      font-size: 11px;
+      font-weight: 400;
+      line-height: 1.4;
+      letter-spacing: 0.035em;
+    }
+
+    .foot-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .foot-dot {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: #8f8f8f;
+    }
+
+    .foot-right {
+      color: var(--text-faint);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      opacity: 0.84;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 1340px), (max-height: 840px) {
+      .board {
+        gap: 16px;
+        padding: 30px 38px 20px;
+      }
+
+      .title {
+        font-size: 44px;
+      }
+
+      .concept {
+        border-radius: 24px;
+        padding: 23px 24px 23px;
+      }
+
+      .fullstop.hero { width: 194px; }
+      .pages.hero { width: 202px; }
+      .return.hero { width: 190px; }
+
+      .stage::before {
+        width: 200px;
+      }
+
+    }
+
+  </style>
+</head>
+<body>
+  <main class="board">
+    <header class="masthead">
+      <div class="mast-copy">
+        <div class="eyebrow">
+          <span class="spark" aria-hidden="true"></span>
+          <span>note. / Logo Redesign</span>
+          <span class="slash" aria-hidden="true">/</span>
+          <span>已选定 · A 句读</span>
+        </div>
+        <h1 class="title">把句点<span class="punct">，</span>写成记号<span class="punct">。</span></h1>
+        <p class="lede">保留 <span class="old-word">note.</span> 的衬线字标；只重做那个在 16px 也能独立活下去的符号。三个方向，都从名字末尾那粒句点出发。</p>
+      </div>
+      <div class="review" aria-label="选定状态：方向 A 句读，已应用到编辑器设计稿">
+        <span class="review-pill"><i class="dot" aria-hidden="true"></i>已选定 A · 已应用到设计稿</span>
+        <span class="review-code">SELECTED A / APPLIED TO DESIGN MOCKUPS</span>
+      </div>
+    </header>
+
+    <section class="concepts" aria-label="三个 logo 概念方向">
+      <article class="concept is-paper" aria-label="方向 A：句读 Full Stop，已选定并应用到设计稿">
+        <header class="concept-head">
+          <span class="index" aria-hidden="true">A</span>
+          <div class="name">
+            <h2>句读</h2>
+            <span class="en">Full Stop</span>
+          </div>
+          <span class="tag is-rec">已选定</span>
+        </header>
+
+        <div class="stage" aria-hidden="true">
+          <span class="glyph fullstop hero"></span>
+        </div>
+
+        <div class="proof">
+          <div class="sizes" aria-label="实际尺寸：64、32、16 像素">
+            <span class="size"><span class="glyph fullstop g64"></span><small>64</small></span>
+            <span class="size"><span class="glyph fullstop g32"></span><small>32</small></span>
+            <span class="size"><span class="glyph fullstop g16"></span><small>16</small></span>
+          </div>
+          <div class="lockup" aria-label="与 note. 字标组合试排">
+            <span class="glyph fullstop glock" aria-hidden="true"></span>
+            <span class="wordmark">note<span class="period">.</span></span>
+          </div>
+        </div>
+
+        <div class="copy">
+          <p class="idea">把 note. 的句点，接到 n 的右脚。</p>
+          <p class="desc"><code>n</code> 的右脚不再是直笔，而是一粒顿住的墨。名字里的字母与末尾的句号，从此是同一笔。</p>
+        </div>
+      </article>
+
+      <article class="concept" aria-label="方向 B：开卷 Open Pages">
+        <header class="concept-head">
+          <span class="index" aria-hidden="true">B</span>
+          <div class="name">
+            <h2>开卷</h2>
+            <span class="en">Open Pages</span>
+          </div>
+          <span class="tag">抽象</span>
+        </header>
+
+        <div class="stage" aria-hidden="true">
+          <span class="glyph pages hero"></span>
+        </div>
+
+        <div class="proof">
+          <div class="sizes" aria-label="实际尺寸：64、32、16 像素">
+            <span class="size"><span class="glyph pages g64"></span><small>64</small></span>
+            <span class="size"><span class="glyph pages g32"></span><small>32</small></span>
+            <span class="size"><span class="glyph pages g16"></span><small>16</small></span>
+          </div>
+          <div class="lockup" aria-label="与 note. 字标组合试排">
+            <span class="glyph pages glock" aria-hidden="true"></span>
+            <span class="wordmark">note<span class="period">.</span></span>
+          </div>
+        </div>
+
+        <div class="copy">
+          <p class="idea">两页之间，护住一粒念头。</p>
+          <p class="desc">两片相向的弧线，是翻开的书页，也是页边的留白；中间的墨点，是一则刚落下的句读。</p>
+        </div>
+      </article>
+
+      <article class="concept" aria-label="方向 C：回笔 Return Stroke">
+        <header class="concept-head">
+          <span class="index" aria-hidden="true">C</span>
+          <div class="name">
+            <h2>回笔</h2>
+            <span class="en">Return Stroke</span>
+          </div>
+          <span class="tag">单线</span>
+        </header>
+
+        <div class="stage" aria-hidden="true">
+          <span class="glyph return hero"></span>
+        </div>
+
+        <div class="proof">
+          <div class="sizes" aria-label="实际尺寸：64、32、16 像素">
+            <span class="size"><span class="glyph return g64"></span><small>64</small></span>
+            <span class="size"><span class="glyph return g32"></span><small>32</small></span>
+            <span class="size"><span class="glyph return g16"></span><small>16</small></span>
+          </div>
+          <div class="lockup" aria-label="与 note. 字标组合试排">
+            <span class="glyph return glock" aria-hidden="true"></span>
+            <span class="wordmark">note<span class="period">.</span></span>
+          </div>
+        </div>
+
+        <div class="copy">
+          <p class="idea">写出去，再回到句子上。</p>
+          <p class="desc"><code>n</code> 的右肩没有直落，而是回旋、收笔，停在句点上。像一次回读：写下的想法，会回到你身边。</p>
+        </div>
+      </article>
+    </section>
+
+    <footer class="board-foot">
+      <span class="foot-left"><i class="foot-dot" aria-hidden="true"></i>已选定 A · 句读。它现在住在 titlebar 的 note. 左侧。</span>
+      <span class="foot-right">Selected A · Applied to design mockups</span>
+    </footer>
+  </main>
+</body>
+</html>

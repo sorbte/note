@@ -12,19 +12,22 @@ use crate::embed::{EmbedNode, EmbedStatus};
 use crate::markdown_blocks::{InlineKind, tokenize_inline};
 use crate::security::{is_allowed_external_url, is_external_target};
 
-pub const ACCENT: Color32 = Color32::from_rgb(47, 111, 237);
-pub const ACCENT_DARK: Color32 = Color32::from_rgb(30, 78, 180);
-pub const OK_COLOR: Color32 = Color32::from_rgb(37, 122, 62);
-pub const WARN_COLOR: Color32 = Color32::from_rgb(166, 102, 5);
-pub const ERR_COLOR: Color32 = Color32::from_rgb(190, 42, 42);
-pub const MUTED: Color32 = Color32::from_rgb(104, 112, 126);
-pub const CARD_BG: Color32 = Color32::from_rgb(246, 247, 250);
-pub const CARD_BORDER: Color32 = Color32::from_rgb(222, 226, 233);
-pub const SOFT_ACCENT_BG: Color32 = Color32::from_rgb(233, 240, 254);
-pub const SOFT_OK_BG: Color32 = Color32::from_rgb(232, 245, 233);
-pub const SOFT_WARN_BG: Color32 = Color32::from_rgb(255, 246, 224);
-pub const SOFT_ERR_BG: Color32 = Color32::from_rgb(253, 234, 234);
-pub const SOFT_MUTED_BG: Color32 = Color32::from_rgb(238, 240, 243);
+// Legacy helper palette, retuned for the dark monochrome redesign. New UI
+// modules use `ui_theme` directly; these keep the few remaining shared helpers
+// (conflict/diff, embed cards, dream tests) on the same neutral scale.
+pub const ACCENT: Color32 = Color32::from_rgb(232, 232, 232);
+pub const ACCENT_DARK: Color32 = Color32::from_rgb(202, 202, 202);
+pub const OK_COLOR: Color32 = Color32::from_rgb(237, 237, 237);
+pub const WARN_COLOR: Color32 = Color32::from_rgb(196, 196, 196);
+pub const ERR_COLOR: Color32 = Color32::from_rgb(243, 243, 243);
+pub const MUTED: Color32 = Color32::from_rgb(158, 158, 158);
+pub const CARD_BG: Color32 = Color32::from_rgb(30, 30, 30);
+pub const CARD_BORDER: Color32 = Color32::from_rgb(48, 48, 48);
+pub const SOFT_ACCENT_BG: Color32 = Color32::from_rgb(46, 46, 46);
+pub const SOFT_OK_BG: Color32 = Color32::from_rgb(42, 46, 42);
+pub const SOFT_WARN_BG: Color32 = Color32::from_rgb(48, 46, 40);
+pub const SOFT_ERR_BG: Color32 = Color32::from_rgb(52, 42, 42);
+pub const SOFT_MUTED_BG: Color32 = Color32::from_rgb(42, 42, 42);
 
 pub fn soft_bg(color: Color32) -> Color32 {
     if color == ACCENT || color == ACCENT_DARK {

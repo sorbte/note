@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use note_core::doctor::{DoctorReport, run_doctor};
-use note_core::lease::LeaseSummary;
+use note_core::lease::{LeaseSummary, all_active_summaries};
 use note_core::links::LinkGraph;
 use note_core::model::{
     Actor, FreshnessStatus, InactiveReason, NoteKind, NoteStatus, TrustAssessment, TrustState,
@@ -100,7 +100,9 @@ impl NoteListItem {
         }
     }
 
-    /// Fallback used when the source file vanished between search and enrich.
+    /// Project a core search hit without any extra file I/O. The hit already
+    /// carries the source-derived metadata, trust, freshness and revision that
+    /// the search revalidation step read.
     pub fn from_hit(hit: &SearchHit) -> Self {
         Self {
             path: hit.path.clone(),
@@ -109,7 +111,7 @@ impl NoteListItem {
             summary: hit.summary.clone(),
             snippet: hit.snippet.clone(),
             kind: hit.kind,
-            status: None,
+            status: hit.status,
             tags: hit.tags.clone(),
             applies_to: hit.applies_to.clone(),
             freshness: hit.freshness,
@@ -120,12 +122,12 @@ impl NoteListItem {
             verification_basis: hit.verification_basis.clone(),
             review_after: hit.review_after,
             expires_at: hit.expires_at,
-            created_at: None,
-            updated_at: None,
-            revision: None,
+            created_at: hit.created_at,
+            updated_at: hit.updated_at,
+            revision: hit.revision.clone(),
             unmanaged: hit.unmanaged,
             lease: None,
-            warnings: hit.warnings.clone(),
+            warnings: hit.read_warnings.clone(),
             score: Some(hit.score),
         }
     }
@@ -365,14 +367,18 @@ fn sort_items(items: &mut [NoteListItem], sort: SortKey, relevance: Option<&[Str
         }),
         SortKey::Relevance => {
             let order = relevance.unwrap_or(&[]);
+            let mut positions: HashMap<&str, usize> = HashMap::with_capacity(order.len());
+            for (index, path) in order.iter().enumerate() {
+                positions.entry(path.as_str()).or_insert(index);
+            }
             items.sort_by(|a, b| {
-                let ia = order
-                    .iter()
-                    .position(|p| p == &a.path)
+                let ia = positions
+                    .get(a.path.as_str())
+                    .copied()
                     .unwrap_or(usize::MAX);
-                let ib = order
-                    .iter()
-                    .position(|p| p == &b.path)
+                let ib = positions
+                    .get(b.path.as_str())
+                    .copied()
                     .unwrap_or(usize::MAX);
                 ia.cmp(&ib)
                     .then_with(|| b.score.unwrap_or(0.0).total_cmp(&a.score.unwrap_or(0.0)))
@@ -458,16 +464,20 @@ pub struct AllItems {
 /// Collect every note in the vault (including untrusted/expired/inactive) by
 /// combining the derived graph node list with `read_by_path` for metadata.
 pub fn collect_all_items(note: &NoteService) -> AllItems {
-    let graph = match note.graph() {
-        Ok(graph) => graph,
-        Err(err) => {
-            return AllItems {
-                items: Vec::new(),
-                warnings: Vec::new(),
-                error: Some(format_core_error(&err)),
-            };
-        }
-    };
+    match note.graph() {
+        Ok(graph) => collect_all_items_with_graph(note, &graph),
+        Err(err) => AllItems {
+            items: Vec::new(),
+            warnings: Vec::new(),
+            error: Some(format_core_error(&err)),
+        },
+    }
+}
+
+/// Collect the full list against a graph the caller already reconciled, so a
+/// combined refresh does not scan the vault once for the graph and again for
+/// the list.
+pub fn collect_all_items_with_graph(note: &NoteService, graph: &LinkGraph) -> AllItems {
     let mut items = Vec::with_capacity(graph.nodes.len());
     let mut warnings = Vec::new();
     for node in &graph.nodes {
@@ -494,8 +504,9 @@ pub fn collect_all_items(note: &NoteService) -> AllItems {
     }
 }
 
-/// Full-text search via `NoteService::search`, then enrich hits with
-/// `read_by_path` so sorting by created/updated time and metadata forms work.
+/// Full-text search via `NoteService::search`. Core revalidates every returned
+/// hit against its Markdown source, so the desktop projection can reuse the
+/// hit directly instead of re-reading each file a second time.
 pub fn search_notes(
     note: &NoteService,
     query: &ListQuery,
@@ -510,18 +521,25 @@ pub fn search_notes(
         limit: SEARCH_LIMIT,
     };
     let output = note.search(&input).map_err(|err| format_core_error(&err))?;
-    let mut items = Vec::with_capacity(output.results.len());
-    for hit in &output.results {
-        match note.read_by_path(&hit.path) {
-            Ok(read) => items.push(NoteListItem::from_read(
-                &read,
-                &hit.title,
-                &hit.snippet,
-                Some(hit.score),
-            )),
-            Err(_) => items.push(NoteListItem::from_hit(hit)),
-        }
-    }
+    // One lease-directory scan preserves the previous per-item lease summary
+    // without re-reading every note, and tolerates unreadable lease state the
+    // same way the old per-hit `read_by_path` path did.
+    let leases: HashMap<String, LeaseSummary> = all_active_summaries(&note.vault_root, note.now())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|lease| (lease.id.clone(), lease))
+        .collect();
+    let items: Vec<NoteListItem> = output
+        .results
+        .iter()
+        .map(|hit| {
+            let mut item = NoteListItem::from_hit(hit);
+            if let Some(id) = item.id.as_deref() {
+                item.lease = leases.get(id).cloned();
+            }
+            item
+        })
+        .collect();
     let omitted = OmittedCounts {
         expired: output.omitted_expired,
         inactive: output.omitted_inactive,
@@ -700,18 +718,14 @@ pub fn review_filter_for_target(target: ReviewNavTarget) -> ReviewFilter {
     }
 }
 
-fn node_lookup<'a>(graph: &'a LinkGraph, path: &str) -> Option<&'a note_core::links::GraphNode> {
-    graph.node_by_path(path)
-}
-
 fn path_item(
     items: &mut Vec<ReviewItem>,
     category: ReviewCategory,
     path: &str,
     detail: String,
-    graph: &LinkGraph,
+    nodes_by_path: &HashMap<&str, &note_core::links::GraphNode>,
 ) {
-    let node = node_lookup(graph, path);
+    let node = nodes_by_path.get(path).copied();
     let title = node
         .map(|n| n.title.clone())
         .unwrap_or_else(|| fallback_title_from_path(path));
@@ -727,6 +741,17 @@ fn path_item(
 /// Build review items from a doctor report and the derived link graph.
 pub fn build_review_items(report: &DoctorReport, graph: &LinkGraph) -> Vec<ReviewItem> {
     let mut items: Vec<ReviewItem> = Vec::new();
+    let nodes_by_path: HashMap<&str, &note_core::links::GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.path.as_str(), node))
+        .collect();
+    let mut first_node_by_id: HashMap<&str, &note_core::links::GraphNode> = HashMap::new();
+    for node in &graph.nodes {
+        if let Some(id) = node.id.as_deref() {
+            first_node_by_id.entry(id).or_insert(node);
+        }
+    }
     let today = report.today;
     for path in &report.review_due_paths {
         path_item(
@@ -734,7 +759,7 @@ pub fn build_review_items(report: &DoctorReport, graph: &LinkGraph) -> Vec<Revie
             ReviewCategory::ReviewDue,
             path,
             format!("已到建议复核日期（review_after 已到，今天 {today}），请重新核实"),
-            graph,
+            &nodes_by_path,
         );
     }
     for path in &report.expired_paths {
@@ -745,7 +770,7 @@ pub fn build_review_items(report: &DoctorReport, graph: &LinkGraph) -> Vec<Revie
             format!(
                 "已超过 expires_at（今天 {today}），不应再作为当前事实使用；核实需给出未来失效日期或显式清空"
             ),
-            graph,
+            &nodes_by_path,
         );
     }
     for path in &report.unverified_paths {
@@ -754,7 +779,7 @@ pub fn build_review_items(report: &DoctorReport, graph: &LinkGraph) -> Vec<Revie
             ReviewCategory::Unverified,
             path,
             "没有核实声明（verified_at 为空）；使用前请核实".to_string(),
-            graph,
+            &nodes_by_path,
         );
     }
     for path in &report.untrusted_paths {
@@ -763,7 +788,7 @@ pub fn build_review_items(report: &DoctorReport, graph: &LinkGraph) -> Vec<Revie
             ReviewCategory::Untrusted,
             path,
             "未信任（trust 未评审或仍为 untrusted）；默认列表与默认搜索不返回".to_string(),
-            graph,
+            &nodes_by_path,
         );
     }
     for path in &report.trust_invalidated_paths {
@@ -772,7 +797,7 @@ pub fn build_review_items(report: &DoctorReport, graph: &LinkGraph) -> Vec<Revie
             ReviewCategory::Untrusted,
             path,
             "曾声明可信但评审已失效：正文在评审后变化或评审字段不完整，需要重新评审".to_string(),
-            graph,
+            &nodes_by_path,
         );
     }
     for path in &report.inactive_paths {
@@ -781,7 +806,7 @@ pub fn build_review_items(report: &DoctorReport, graph: &LinkGraph) -> Vec<Revie
             ReviewCategory::Inactive,
             path,
             "非活跃（已归档 / 已弃用 / 已被替代）；默认搜索不返回，可保留作历史参考".to_string(),
-            graph,
+            &nodes_by_path,
         );
     }
     for issue in &report.issues {
@@ -799,18 +824,17 @@ pub fn build_review_items(report: &DoctorReport, graph: &LinkGraph) -> Vec<Revie
             "index_unavailable" => ReviewCategory::IndexIssue,
             _ => ReviewCategory::Other,
         };
-        let node = issue.path.as_deref().and_then(|p| node_lookup(graph, p));
+        let node = issue
+            .path
+            .as_deref()
+            .and_then(|path| nodes_by_path.get(path).copied());
         let (path, note_id) = match (&issue.path, &issue.id) {
             (Some(p), _) => (
                 Some(p.clone()),
                 node.and_then(|n| n.id.clone()).or_else(|| issue.id.clone()),
             ),
             (None, Some(id)) => (
-                graph
-                    .node_by_id(id)
-                    .into_iter()
-                    .next()
-                    .map(|n| n.path.clone()),
+                first_node_by_id.get(id.as_str()).map(|n| n.path.clone()),
                 Some(id.clone()),
             ),
             (None, None) => (None, None),
@@ -877,6 +901,28 @@ pub fn review_from_service(note: &NoteService) -> ReviewResult {
             graph: Some(graph),
             error: Some(format_core_error(&err)),
             graph_error,
+        },
+    }
+}
+
+/// Run doctor while reusing a graph snapshot from the caller's single
+/// reconcile. The approved Graph only comes from `NoteService::graph()`, so it
+/// has the same source-derived contents as the separate call it replaces.
+pub fn review_from_service_with_graph(note: &NoteService, graph: &LinkGraph) -> ReviewResult {
+    match run_doctor(note, false) {
+        Ok(report) => ReviewResult {
+            items: build_review_items(&report, graph),
+            report: Some(report),
+            graph: Some(graph.clone()),
+            error: None,
+            graph_error: None,
+        },
+        Err(err) => ReviewResult {
+            items: Vec::new(),
+            report: None,
+            graph: Some(graph.clone()),
+            error: Some(format_core_error(&err)),
+            graph_error: None,
         },
     }
 }
@@ -1344,5 +1390,90 @@ mod tests {
             review_filter_for_target(ReviewNavTarget::Other),
             ReviewFilter::All
         );
+    }
+
+    #[test]
+    fn search_notes_projects_active_lease_summary_without_rereading_notes() {
+        let (_dir, service) = temp_vault();
+        let id = trusted_fresh(
+            &service,
+            "Lease search target",
+            "leasesearchtoken body",
+            &[],
+        );
+        let grant = service.lease_acquire(&id, Some(600)).unwrap();
+        let query = ListQuery {
+            text: "leasesearchtoken".into(),
+            ..ListQuery::default()
+        };
+        let (items, _omitted, _warnings) = search_notes(&service, &query).unwrap();
+        assert_eq!(items.len(), 1);
+        let lease = items[0]
+            .lease
+            .as_ref()
+            .expect("search projection must preserve the active lease summary");
+        assert_eq!(lease.id, grant.id);
+        assert_eq!(lease.expires_at, grant.expires_at);
+    }
+
+    #[test]
+    fn search_notes_preserves_read_by_path_warning_semantics() {
+        let (dir, service) = temp_vault();
+        let unmanaged_path = service.vault_root.join("notes/unmanaged-warning.md");
+        std::fs::write(
+            &unmanaged_path,
+            "# Unmanaged warning\n\nunmanagedwarningtoken body\n",
+        )
+        .unwrap();
+        let review_query = |text: &str| ListQuery {
+            text: text.into(),
+            review_mode: true,
+            trust: TrustFilter::All,
+            ..ListQuery::default()
+        };
+        let (unmanaged_items, _, _) =
+            search_notes(&service, &review_query("unmanagedwarningtoken")).unwrap();
+        assert_eq!(unmanaged_items.len(), 1);
+        let read_unmanaged = service.read_by_path("notes/unmanaged-warning.md").unwrap();
+        assert_eq!(unmanaged_items[0].warnings, read_unmanaged.warnings);
+        assert!(
+            unmanaged_items[0]
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("parse issue: missing YAML frontmatter"))
+        );
+
+        let target = trusted_fresh(&service, "Superseded target", "target body", &[]);
+        let old = trusted_fresh(
+            &service,
+            "Old superseded note",
+            "supersededuniquetoken body",
+            &[],
+        );
+        let revision = service.read_by_id(&old).unwrap().revision;
+        service
+            .update(
+                &old,
+                &revision,
+                note_core::model::UpdateInput {
+                    superseded_by: Patch::Value(target),
+                    ..note_core::model::UpdateInput::default()
+                },
+                &WriteContext::human(),
+            )
+            .unwrap();
+        let (superseded_items, _, _) =
+            search_notes(&service, &review_query("supersededuniquetoken")).unwrap();
+        assert_eq!(superseded_items.len(), 1);
+        let old_path = service.read_by_id(&old).unwrap().path;
+        let read_old = service.read_by_path(&old_path).unwrap();
+        assert_eq!(superseded_items[0].warnings, read_old.warnings);
+        assert!(
+            superseded_items[0]
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("SUPERSEDED: this note points to newer note id"))
+        );
+        drop(dir);
     }
 }

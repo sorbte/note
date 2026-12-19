@@ -1,0 +1,17 @@
+[package]
+name = "note-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Reproducible synthetic performance and retrieval-quality benchmark for note"
+publish = false
+
+[dependencies]
+chrono.workspace = true
+note-core = { path = "../note-core" }
+note-desktop = { path = "../note-desktop" }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+ulid.workspace = true

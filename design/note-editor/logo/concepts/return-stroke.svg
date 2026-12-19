@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">note — 回笔 Return Stroke</title>
+  <path fill="none" stroke="#111111" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" d="M56.5 194.5 V120.5 C56.5 80.5 86.5 56.5 122.5 56.5 C160.5 56.5 186.5 84.5 180.5 122.5 C176.5 150.5 150.5 168.5 120.5 160.5"/>
+  <circle cx="190.5" cy="190.5" r="24" fill="#111111"/>
+</svg>

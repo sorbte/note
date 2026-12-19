@@ -891,3 +891,251 @@ fn concurrent_writers_with_the_same_revision_allow_exactly_one_update() {
     assert_eq!(read.body, winner_body);
     assert_eq!(read.revision, winner_revision);
 }
+
+#[test]
+fn capped_search_matches_full_ranking_for_every_limit() {
+    let env = test_env("UTC");
+    let note = &env.note;
+    let today = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+    let future = NaiveDate::from_ymd_opt(2027, 12, 1).unwrap();
+    // Identical scoring shapes create raw-score ties, while the review-due /
+    // unverified multipliers create cases where a lower raw score can overtake
+    // a higher one after source revalidation.
+    for i in 0..12usize {
+        let mode = i % 4;
+        let title = format!("{} 排序样本 {i:02}", "earlystop ".repeat(i % 3 + 1));
+        let body = format!(
+            "{}shared body for capped ranking",
+            "earlystop ".repeat(i % 2 + 1)
+        );
+        let input = CreateInput {
+            title,
+            body,
+            verified: mode != 1,
+            verification_basis: (mode != 1).then(|| "ranking fixture".to_string()),
+            review_after: match mode {
+                0 => Some(today),
+                2 | 3 => Some(future),
+                _ => None,
+            },
+            ..CreateInput::default()
+        };
+        let created = note.create(input, Actor::Ai).unwrap();
+        trust(note, &created.note.id);
+    }
+    // One untrusted candidate exercises include_untrusted as well.
+    note.create(
+        CreateInput {
+            title: "earlystop earlystop 未信任排序样本".into(),
+            body: "earlystop earlystop 未信任候选".into(),
+            verified: true,
+            ..CreateInput::default()
+        },
+        Actor::Ai,
+    )
+    .unwrap();
+
+    for (include_untrusted, expected_count) in [(false, 12usize), (true, 13usize)] {
+        let base = SearchInput {
+            query: "earlystop".into(),
+            include_untrusted,
+            limit: 64,
+            ..SearchInput::default()
+        };
+        let full = note.search(&base).unwrap();
+        assert_eq!(full.results.len(), expected_count, "{:#?}", full.results);
+        assert_eq!(full.total_matches, expected_count);
+        for pair in full.results.windows(2) {
+            let ordered = pair[0].score > pair[1].score
+                || (pair[0].score == pair[1].score && pair[0].path < pair[1].path);
+            assert!(ordered, "full ranking is not score/path ordered");
+        }
+        let full_ids: Vec<_> = full.results.iter().map(|hit| hit.id.clone()).collect();
+
+        for limit in 1..=expected_count {
+            let output = note
+                .search(&SearchInput {
+                    limit,
+                    ..base.clone()
+                })
+                .unwrap();
+            assert_eq!(output.results.len(), limit);
+            assert_eq!(output.total_matches, full.total_matches);
+            assert_eq!(output.omitted_expired, full.omitted_expired);
+            assert_eq!(output.omitted_inactive, full.omitted_inactive);
+            assert_eq!(output.omitted_untrusted, full.omitted_untrusted);
+            let ids: Vec<_> = output.results.iter().map(|hit| hit.id.clone()).collect();
+            assert_eq!(ids, full_ids[..limit], "limit {limit} changed top-K order");
+            for (capped, uncapped) in output.results.iter().zip(&full.results[..limit]) {
+                assert_eq!(capped.path, uncapped.path);
+                assert_eq!(capped.score.to_bits(), uncapped.score.to_bits());
+            }
+        }
+    }
+}
+
+#[test]
+fn metadata_only_update_keeps_graph_cache_and_title_change_rebuilds_it() {
+    let env = test_env("UTC");
+    let note = &env.note;
+    let created = create_trusted_verified(
+        note,
+        "Graph cache target",
+        "graphcache body token",
+        None,
+        vec![],
+        None,
+    );
+    let graph_before = note.graph().unwrap();
+    let generation = read_current_generation(&note.cache_dir).unwrap();
+    let graph_path = note.cache_dir.join(generation).join("graph.json");
+    let graph_bytes_before = fs::read(&graph_path).unwrap();
+    assert!(
+        graph_before
+            .nodes
+            .iter()
+            .any(|node| node.id.as_deref() == Some(created.as_str())
+                && node.title == "Graph cache target")
+    );
+
+    let revision = note.read_by_id(&created).unwrap().revision;
+    note.update(
+        &created,
+        &revision,
+        UpdateInput {
+            summary: Some("metadata-only cache change".into()),
+            ..UpdateInput::default()
+        },
+        &ctx_ai(),
+    )
+    .unwrap();
+    let graph_after_summary = note.graph().unwrap();
+    assert!(
+        graph_after_summary
+            .nodes
+            .iter()
+            .any(|node| node.id.as_deref() == Some(created.as_str()))
+    );
+    assert_eq!(
+        fs::read(&graph_path).unwrap(),
+        graph_bytes_before,
+        "summary-only edit must not rewrite unchanged graph.json"
+    );
+    let summary_hit = note
+        .search(&SearchInput {
+            query: "metadata-only cache change".into(),
+            ..SearchInput::default()
+        })
+        .unwrap();
+    assert_eq!(summary_hit.results.len(), 1);
+    assert_eq!(summary_hit.results[0].id.as_deref(), Some(created.as_str()));
+
+    let revision = note.read_by_id(&created).unwrap().revision;
+    note.update(
+        &created,
+        &revision,
+        UpdateInput {
+            title: Some("Graph cache retitled".into()),
+            ..UpdateInput::default()
+        },
+        &ctx_ai(),
+    )
+    .unwrap();
+    let graph_after_title = note.graph().unwrap();
+    assert!(
+        graph_after_title
+            .nodes
+            .iter()
+            .any(|node| node.id.as_deref() == Some(created.as_str())
+                && node.title == "Graph cache retitled")
+    );
+    assert_ne!(
+        fs::read(&graph_path).unwrap(),
+        graph_bytes_before,
+        "title change is a graph input and must refresh graph.json"
+    );
+}
+
+#[test]
+fn early_stop_bounds_index_drift_warnings_to_examined_candidates() {
+    let env = test_env("UTC");
+    let note = &env.note;
+    for i in 0..6 {
+        let body = format!(
+            "{}warnbounded shared body for bounded warning checks",
+            "warnbounded ".repeat(i + 1)
+        );
+        create_trusted_verified(
+            note,
+            &format!("Warn bounded note {i}"),
+            &body,
+            None,
+            vec![],
+            None,
+        );
+    }
+    let full = note
+        .search(&SearchInput {
+            query: "warnbounded".into(),
+            limit: 20,
+            ..SearchInput::default()
+        })
+        .unwrap();
+    assert_eq!(full.results.len(), 6);
+    let top_path = full.results[0].path.clone();
+    let tail_path = full.results.last().unwrap().path.clone();
+    assert_ne!(top_path, tail_path);
+
+    // Change the tail note's body with identical byte length and restore its
+    // mtime, so the fast reconcile leaves the old "trusted" index snapshot in
+    // place while source revalidation would now reject it.
+    let tail_file = note.vault_root.join(&tail_path);
+    let old_mtime = fs::metadata(&tail_file).unwrap().modified().unwrap();
+    let raw = fs::read_to_string(&tail_file).unwrap();
+    let edited = raw.replace("warnbounded", "warnbounfed");
+    assert_eq!(edited.len(), raw.len());
+    fs::write(&tail_file, edited).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&tail_file).unwrap();
+    file.set_times(FileTimes::new().set_modified(old_mtime))
+        .unwrap();
+    drop(file);
+
+    // limit=1 fills the heap with the top candidate, then stops before reading
+    // candidates that cannot beat it: the tail drift warning is intentionally
+    // not emitted for candidates outside the examined top-K path.
+    let limited = note
+        .search(&SearchInput {
+            query: "warnbounded".into(),
+            limit: 1,
+            ..SearchInput::default()
+        })
+        .unwrap();
+    assert_eq!(limited.results.len(), 1);
+    assert_eq!(limited.results[0].path, top_path);
+    assert!(
+        !limited
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("no longer effectively trusted")),
+        "tail candidates outside top-K must not be read just to emit warnings"
+    );
+
+    // An unbounded search examines the tail candidate and reports the drift.
+    let all_after = note
+        .search(&SearchInput {
+            query: "warnbounded".into(),
+            limit: 20,
+            ..SearchInput::default()
+        })
+        .unwrap();
+    assert_eq!(all_after.results.len(), 5);
+    assert!(
+        all_after
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(&tail_path)
+                && warning.contains("no longer effectively trusted")),
+        "full examination should report stale trusted tail: {:?}",
+        all_after.warnings
+    );
+}

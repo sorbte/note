@@ -1,7 +1,9 @@
 //! Right side panel: metadata / verification / trust review / backlinks /
 //! note actions (export, archive, move, delete).
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Vec2,
+};
 use note_core::config::ReviewPolicy;
 use note_core::links::LinkKind;
 use note_core::model::{Actor, FreshnessStatus, NoteKind, NoteStatus};
@@ -12,10 +14,15 @@ use crate::metadata_form::{
     ExpiresAction, freshness_detail, kind_label, lease_banner_text, status_label,
     trust_summary_lines, verification_basis_label, verification_label,
 };
+use crate::ui_theme::{
+    FAINT as T_FAINT, MUTED as T_MUTED, TEXT as T_TEXT, TEXT_SOFT as T_SOFT, family_medium,
+    family_regular, fit_text, hand_cursor, press_feedback,
+};
 use crate::ui_widgets::{
     ACCENT, ERR_COLOR, MUTED, OK_COLOR, SOFT_ACCENT_BG, SOFT_ERR_BG, SOFT_OK_BG, SOFT_WARN_BG,
     WARN_COLOR, badge, banner, muted, section_heading,
 };
+use crate::ui_workspace::ContextTab;
 
 fn link_kind_label(kind: LinkKind) -> &'static str {
     match kind {
@@ -27,6 +34,435 @@ fn link_kind_label(kind: LinkKind) -> &'static str {
 }
 
 impl NoteApp {
+    /// Reading-mode context rail: "脉络 · N 节" with 大纲 / 反向链接 tabs.
+    pub(crate) fn render_context_panel(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let headings: Vec<String> = session
+            .buffer
+            .doc()
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.kind {
+                crate::markdown_blocks::BlockKind::Heading { text, .. } => {
+                    let (visible, _) = crate::ui_notes::split_block_label(text);
+                    Some(visible)
+                }
+                _ => None,
+            })
+            .collect();
+        let heading_count = headings.len();
+        let backlink_count = self
+            .backlinks
+            .as_ref()
+            .map(|result| result.backlinks.len())
+            .unwrap_or(0);
+        let left = rect.left() + 14.0;
+        let width = rect.width() - 28.0;
+        let mut y = rect.top() + 13.0;
+        ui.painter().text(
+            Pos2::new(left, y + 12.0),
+            Align2::LEFT_CENTER,
+            "脉络",
+            FontId::new(17.0, family_medium()),
+            T_TEXT,
+        );
+        ui.painter().text(
+            Pos2::new(left + 42.0, y + 13.0),
+            Align2::LEFT_CENTER,
+            format!("· {heading_count} 节"),
+            FontId::new(11.0, family_regular()),
+            T_FAINT,
+        );
+        y += 34.0;
+
+        // Segmented tabs.
+        let tabs_rect = Rect::from_min_size(Pos2::new(left, y), Vec2::new(width, 30.0));
+        ui.painter().rect_filled(
+            tabs_rect,
+            CornerRadius::same(8),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 54),
+        );
+        let tab_w = (width - 5.0) * 0.5;
+        let outline_rect = Rect::from_min_size(
+            Pos2::new(tabs_rect.left() + 2.0, tabs_rect.top() + 2.0),
+            Vec2::new(tab_w, 26.0),
+        );
+        let links_rect = Rect::from_min_size(
+            Pos2::new(outline_rect.right() + 1.0, tabs_rect.top() + 2.0),
+            Vec2::new(tab_w, 26.0),
+        );
+        let outline_active = self.workspace.context_tab == ContextTab::Outline;
+        for (tab_rect, label, count, active, tab) in [
+            (
+                outline_rect,
+                "大纲",
+                heading_count,
+                outline_active,
+                ContextTab::Outline,
+            ),
+            (
+                links_rect,
+                "反向链接",
+                backlink_count,
+                !outline_active,
+                ContextTab::Backlinks,
+            ),
+        ] {
+            let resp = ui.interact(
+                tab_rect,
+                egui::Id::unique(("context_tab", matches!(tab, ContextTab::Backlinks))),
+                Sense::click(),
+            );
+            let tab_hovered = hand_cursor(ui, &resp);
+            let tab_pressed = resp.is_pointer_button_down_on();
+            if active {
+                ui.painter().rect_filled(
+                    tab_rect,
+                    CornerRadius::same(6),
+                    if tab_pressed {
+                        Color32::from_rgb(55, 55, 55)
+                    } else {
+                        Color32::from_rgb(41, 41, 41)
+                    },
+                );
+            } else if tab_hovered || tab_pressed {
+                ui.painter().rect_filled(
+                    tab_rect,
+                    CornerRadius::same(6),
+                    Color32::from_rgba_unmultiplied(
+                        255,
+                        255,
+                        255,
+                        if tab_pressed { 22 } else { 10 },
+                    ),
+                );
+            }
+            let label_w = ui
+                .painter()
+                .layout_no_wrap(
+                    label.to_string(),
+                    FontId::new(12.0, family_regular()),
+                    T_TEXT,
+                )
+                .size()
+                .x;
+            let count_text = count.to_string();
+            let count_w = ui
+                .painter()
+                .layout_no_wrap(
+                    count_text.clone(),
+                    FontId::new(10.0, family_regular()),
+                    T_FAINT,
+                )
+                .size()
+                .x
+                + 8.0;
+            let total_w = label_w + 5.0 + count_w;
+            let start = tab_rect.center().x - total_w * 0.5;
+            ui.painter().text(
+                Pos2::new(start, tab_rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::new(12.0, family_regular()),
+                if active || tab_pressed {
+                    T_TEXT
+                } else {
+                    T_MUTED
+                },
+            );
+            let pill = Rect::from_min_size(
+                Pos2::new(start + label_w + 5.0, tab_rect.center().y - 7.5),
+                Vec2::new(count_w, 15.0),
+            );
+            ui.painter().rect_filled(
+                pill,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(
+                    255,
+                    255,
+                    255,
+                    if active || tab_pressed { 22 } else { 11 },
+                ),
+            );
+            ui.painter().text(
+                pill.center(),
+                Align2::CENTER_CENTER,
+                count_text,
+                FontId::new(10.0, family_regular()),
+                if active || tab_pressed {
+                    T_TEXT
+                } else {
+                    T_FAINT
+                },
+            );
+            if resp.clicked() {
+                self.workspace.context_tab = tab;
+            }
+            if tab_pressed {
+                press_feedback(ui, tab_rect, 6, &resp);
+            }
+        }
+        y += 38.0;
+
+        let panel_rect = Rect::from_min_max(
+            Pos2::new(left, y),
+            Pos2::new(left + width, rect.bottom() - 10.0),
+        );
+        let mut open_source: Option<(String, String)> = None;
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("context_body_scope")
+                .max_rect(panel_rect)
+                .layout(egui::Layout::top_down(egui::Align::LEFT)),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("context_body_scroll")
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        match self.workspace.context_tab {
+                            ContextTab::Outline => {
+                                if headings.is_empty() {
+                                    ui.add_space(8.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new("这篇笔记还没有小节标题。")
+                                                .size(12.0)
+                                                .color(T_FAINT),
+                                        )
+                                        .wrap(),
+                                    );
+                                } else {
+                                    for (index, heading) in headings.iter().enumerate() {
+                                        let row_rect = Rect::from_min_size(
+                                            ui.cursor().min,
+                                            Vec2::new(width, 30.0),
+                                        );
+                                        let resp = ui.allocate_rect(row_rect, Sense::click());
+                                        let row_hovered = hand_cursor(ui, &resp);
+                                        let row_pressed = resp.is_pointer_button_down_on();
+                                        let active = self.workspace.outline_active == index;
+                                        if active {
+                                            ui.painter().rect_filled(
+                                                row_rect,
+                                                CornerRadius::same(6),
+                                                Color32::from_rgba_unmultiplied(
+                                                    255,
+                                                    255,
+                                                    255,
+                                                    if row_pressed { 28 } else { 15 },
+                                                ),
+                                            );
+                                        } else if row_hovered || row_pressed {
+                                            ui.painter().rect_filled(
+                                                row_rect,
+                                                CornerRadius::same(6),
+                                                Color32::from_rgba_unmultiplied(
+                                                    255,
+                                                    255,
+                                                    255,
+                                                    if row_pressed { 22 } else { 9 },
+                                                ),
+                                            );
+                                        }
+                                        let text = fit_text(
+                                            ui,
+                                            heading,
+                                            12.0,
+                                            family_medium(),
+                                            width - 22.0,
+                                        );
+                                        ui.painter().text(
+                                            Pos2::new(row_rect.left() + 12.0, row_rect.center().y),
+                                            Align2::LEFT_CENTER,
+                                            text,
+                                            FontId::new(12.0, family_medium()),
+                                            if active || row_pressed {
+                                                T_TEXT
+                                            } else {
+                                                T_SOFT
+                                            },
+                                        );
+                                        let clicked = resp.clicked();
+                                        if row_pressed {
+                                            press_feedback(ui, row_rect, 6, &resp);
+                                        }
+                                        let _ =
+                                            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        if clicked {
+                                            self.workspace.outline_active = index;
+                                            self.workspace.scroll_to_heading = Some(index);
+                                        }
+                                    }
+                                }
+                            }
+                            ContextTab::Backlinks => {
+                                ui.spacing_mut().item_spacing.y = 6.0;
+                                let backlinks = self.backlinks.clone();
+                                match backlinks {
+                                    None => {
+                                        if let Some(err) = &self.backlinks_error {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(format!(
+                                                        "反向链接读取失败：{err}"
+                                                    ))
+                                                    .size(11.5)
+                                                    .color(T_MUTED),
+                                                )
+                                                .wrap(),
+                                            );
+                                        } else {
+                                            ui.add_space(6.0);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new("正在读取反向链接…")
+                                                        .size(12.0)
+                                                        .color(T_FAINT),
+                                                )
+                                                .wrap(),
+                                            );
+                                        }
+                                    }
+                                    Some(result) if result.backlinks.is_empty() => {
+                                        ui.add_space(6.0);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new("还没有其它笔记链接到这里。")
+                                                    .size(12.0)
+                                                    .color(T_FAINT),
+                                            )
+                                            .wrap(),
+                                        );
+                                    }
+                                    Some(result) => {
+                                        for (index, link) in result.backlinks.iter().enumerate() {
+                                            let shell = egui::Frame::NONE
+                                                .fill(Color32::from_rgba_unmultiplied(
+                                                    255, 255, 255, 10,
+                                                ))
+                                                .corner_radius(CornerRadius::same(8))
+                                                .inner_margin(egui::Margin::symmetric(10, 9))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(width - 20.0);
+                                                    ui.horizontal(|ui| {
+                                                        let source = fit_text(
+                                                            ui,
+                                                            &link.source_title,
+                                                            12.0,
+                                                            family_medium(),
+                                                            width - 82.0,
+                                                        );
+                                                        ui.label(
+                                                            RichText::new(source)
+                                                                .size(12.0)
+                                                                .family(family_medium())
+                                                                .color(T_SOFT),
+                                                        );
+                                                        ui.with_layout(
+                                                            egui::Layout::right_to_left(
+                                                                egui::Align::Center,
+                                                            ),
+                                                            |ui| {
+                                                                let kind = match link.kind {
+                                                                    LinkKind::BlockRef => "块引用",
+                                                                    LinkKind::Embed => "嵌入",
+                                                                    _ => "引用",
+                                                                };
+                                                                let pill = Rect::from_min_size(
+                                                                    ui.cursor().min,
+                                                                    Vec2::new(36.0, 17.0),
+                                                                );
+                                                                ui.allocate_rect(
+                                                                    pill,
+                                                                    Sense::hover(),
+                                                                );
+                                                                ui.painter().rect_filled(
+                                                                    pill,
+                                                                    CornerRadius::same(4),
+                                                                    Color32::from_rgba_unmultiplied(
+                                                                        255, 255, 255, 14,
+                                                                    ),
+                                                                );
+                                                                ui.painter().text(
+                                                                    pill.center(),
+                                                                    Align2::CENTER_CENTER,
+                                                                    kind,
+                                                                    FontId::new(
+                                                                        10.0,
+                                                                        family_medium(),
+                                                                    ),
+                                                                    T_FAINT,
+                                                                );
+                                                            },
+                                                        );
+                                                    });
+                                                    ui.add_space(4.0);
+                                                    let quote = if link.context.trim().is_empty() {
+                                                        link.raw.clone()
+                                                    } else {
+                                                        link.context.clone()
+                                                    };
+                                                    ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(format!(
+                                                                    "“{}”",
+                                                                    quote.trim()
+                                                                ))
+                                                                .size(12.0)
+                                                                .color(Color32::from_rgb(
+                                                                    195, 195, 195,
+                                                                )),
+                                                            )
+                                                            .wrap(),
+                                                        );
+                                                });
+                                            let cr = ui.interact(
+                                                shell.response.rect,
+                                                egui::Id::unique(("backlink_card", index)),
+                                                Sense::click(),
+                                            );
+                                            let cr_hovered = hand_cursor(ui, &cr);
+                                            let cr_pressed = cr.is_pointer_button_down_on();
+                                            if cr_hovered || cr_pressed {
+                                                ui.painter().rect_filled(
+                                                    shell.response.rect,
+                                                    CornerRadius::same(8),
+                                                    Color32::from_rgba_unmultiplied(
+                                                        255,
+                                                        255,
+                                                        255,
+                                                        if cr_pressed { 26 } else { 8 },
+                                                    ),
+                                                );
+                                            }
+                                            if cr_pressed {
+                                                press_feedback(ui, shell.response.rect, 8, &cr);
+                                            }
+                                            if cr.clicked() {
+                                                open_source = Some((
+                                                    link.source_path.clone(),
+                                                    link.source_title.clone(),
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+            },
+        );
+        if let Some((path, title)) = open_source {
+            self.workspace_open_note_path(&path, &title);
+        }
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn render_right_panel(&mut self, ui: &mut egui::Ui) {
         egui::Panel::right("note_right_panel")
             .resizable(true)

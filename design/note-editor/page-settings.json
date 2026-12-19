@@ -1,0 +1,39 @@
+{
+  "screens": {
+    "editor.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1440x900"
+      }
+    },
+    "notifications.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1440x900"
+      }
+    },
+    "graph.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1440x900"
+      }
+    },
+    "logo.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1440x900"
+      }
+    },
+    "settings.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1440x900"
+      }
+    }
+  },
+  "devices": [
+    "1440x900",
+    "1280x800"
+  ],
+  "format": "dsh-design-studio/page-settings@1"
+}

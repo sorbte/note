@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="840" viewBox="0 0 1600 840"><defs><filter id="grey"><feColorMatrix type="saturate" values="0"/></filter></defs><rect width="1600" height="840" fill="#f7f7f4"/><text x="60" y="78" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="40" font-weight="700" fill="#161616">note — logo 概念总览</text><text x="60" y="116" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" fill="#6b6b6b">Concepts for review — pick a direction (or tell me what you like in each).</text><rect x="60" y="150" width="474.667" height="630" rx="18" fill="#fff" stroke="#161616" stroke-width="2"/><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="90" y="190" width="414.667" height="300" preserveAspectRatio="xMidYMid meet">
+  <title id="c0-title">note — 句读 Full Stop</title>
+  <path fill="#111111" transform="translate(-8.5 -15.5)" d="M55 216 V128 C55 82 88 50 128 50 C168 50 201 82 201 128 V170 A34 34 0 1 1 167 170 V128 A35 35 0 0 0 97 128 V216 A21 21 0 0 1 55 216 Z"/>
+</svg>
+</g><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="90" y="516" width="64" height="64" preserveAspectRatio="xMidYMid meet">
+  <title id="s064-title">note — 句读 Full Stop</title>
+  <path fill="#111111" transform="translate(-8.5 -15.5)" d="M55 216 V128 C55 82 88 50 128 50 C168 50 201 82 201 128 V170 A34 34 0 1 1 167 170 V128 A35 35 0 0 0 97 128 V216 A21 21 0 0 1 55 216 Z"/>
+</svg>
+</g><text x="122" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">64px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="180" y="548" width="32" height="32" preserveAspectRatio="xMidYMid meet">
+  <title id="s032-title">note — 句读 Full Stop</title>
+  <path fill="#111111" transform="translate(-8.5 -15.5)" d="M55 216 V128 C55 82 88 50 128 50 C168 50 201 82 201 128 V170 A34 34 0 1 1 167 170 V128 A35 35 0 0 0 97 128 V216 A21 21 0 0 1 55 216 Z"/>
+</svg>
+</g><text x="196" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">32px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="238" y="564" width="16" height="16" preserveAspectRatio="xMidYMid meet">
+  <title id="s016-title">note — 句读 Full Stop</title>
+  <path fill="#111111" transform="translate(-8.5 -15.5)" d="M55 216 V128 C55 82 88 50 128 50 C168 50 201 82 201 128 V170 A34 34 0 1 1 167 170 V128 A35 35 0 0 0 97 128 V216 A21 21 0 0 1 55 216 Z"/>
+</svg>
+</g><text x="246" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">16px</text><text x="90.0" y="636" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="26" font-weight="700" fill="#161616">A · 句读 Full Stop</text><text x="90.0" y="664" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="700" fill="#161616" letter-spacing="1.5">RECOMMENDED</text><text x="90.0" y="698" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#555">把 note. 的句点，接到 n 的右脚。</text><rect x="562.667" y="150" width="474.667" height="630" rx="18" fill="#fff" stroke="#e4e4e0" stroke-width="1"/><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="592.667" y="190" width="414.667" height="300" preserveAspectRatio="xMidYMid meet">
+  <title id="c1-title">note — 开卷 Open Pages</title>
+  <g fill="none" stroke="#111111" stroke-width="28" stroke-linecap="round">
+    <path d="M92 54 C52 90 52 166 92 202"/>
+    <path d="M164 54 C204 90 204 166 164 202"/>
+  </g>
+  <circle cx="128" cy="128" r="22" fill="#111111"/>
+</svg>
+</g><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="592.667" y="516" width="64" height="64" preserveAspectRatio="xMidYMid meet">
+  <title id="s164-title">note — 开卷 Open Pages</title>
+  <g fill="none" stroke="#111111" stroke-width="28" stroke-linecap="round">
+    <path d="M92 54 C52 90 52 166 92 202"/>
+    <path d="M164 54 C204 90 204 166 164 202"/>
+  </g>
+  <circle cx="128" cy="128" r="22" fill="#111111"/>
+</svg>
+</g><text x="624.667" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">64px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="682.667" y="548" width="32" height="32" preserveAspectRatio="xMidYMid meet">
+  <title id="s132-title">note — 开卷 Open Pages</title>
+  <g fill="none" stroke="#111111" stroke-width="28" stroke-linecap="round">
+    <path d="M92 54 C52 90 52 166 92 202"/>
+    <path d="M164 54 C204 90 204 166 164 202"/>
+  </g>
+  <circle cx="128" cy="128" r="22" fill="#111111"/>
+</svg>
+</g><text x="698.667" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">32px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="740.667" y="564" width="16" height="16" preserveAspectRatio="xMidYMid meet">
+  <title id="s116-title">note — 开卷 Open Pages</title>
+  <g fill="none" stroke="#111111" stroke-width="28" stroke-linecap="round">
+    <path d="M92 54 C52 90 52 166 92 202"/>
+    <path d="M164 54 C204 90 204 166 164 202"/>
+  </g>
+  <circle cx="128" cy="128" r="22" fill="#111111"/>
+</svg>
+</g><text x="748.667" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">16px</text><text x="592.6666666666667" y="636" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="26" font-weight="700" fill="#161616">B · 开卷 Open Pages</text><text x="592.6666666666667" y="670" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#555">两片弯弧，是一本翻开的书，护住一粒墨点。</text><rect x="1065.33" y="150" width="474.667" height="630" rx="18" fill="#fff" stroke="#e4e4e0" stroke-width="1"/><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="1095.33" y="190" width="414.667" height="300" preserveAspectRatio="xMidYMid meet">
+  <title id="c2-title">note — 回笔 Return Stroke</title>
+  <path fill="none" stroke="#111111" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" d="M56.5 194.5 V120.5 C56.5 80.5 86.5 56.5 122.5 56.5 C160.5 56.5 186.5 84.5 180.5 122.5 C176.5 150.5 150.5 168.5 120.5 160.5"/>
+  <circle cx="190.5" cy="190.5" r="24" fill="#111111"/>
+</svg>
+</g><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="1095.33" y="516" width="64" height="64" preserveAspectRatio="xMidYMid meet">
+  <title id="s264-title">note — 回笔 Return Stroke</title>
+  <path fill="none" stroke="#111111" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" d="M56.5 194.5 V120.5 C56.5 80.5 86.5 56.5 122.5 56.5 C160.5 56.5 186.5 84.5 180.5 122.5 C176.5 150.5 150.5 168.5 120.5 160.5"/>
+  <circle cx="190.5" cy="190.5" r="24" fill="#111111"/>
+</svg>
+</g><text x="1127.33" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">64px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="1185.33" y="548" width="32" height="32" preserveAspectRatio="xMidYMid meet">
+  <title id="s232-title">note — 回笔 Return Stroke</title>
+  <path fill="none" stroke="#111111" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" d="M56.5 194.5 V120.5 C56.5 80.5 86.5 56.5 122.5 56.5 C160.5 56.5 186.5 84.5 180.5 122.5 C176.5 150.5 150.5 168.5 120.5 160.5"/>
+  <circle cx="190.5" cy="190.5" r="24" fill="#111111"/>
+</svg>
+</g><text x="1201.33" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">32px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" viewBox="0 0 256 256" x="1243.33" y="564" width="16" height="16" preserveAspectRatio="xMidYMid meet">
+  <title id="s216-title">note — 回笔 Return Stroke</title>
+  <path fill="none" stroke="#111111" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" d="M56.5 194.5 V120.5 C56.5 80.5 86.5 56.5 122.5 56.5 C160.5 56.5 186.5 84.5 180.5 122.5 C176.5 150.5 150.5 168.5 120.5 160.5"/>
+  <circle cx="190.5" cy="190.5" r="24" fill="#111111"/>
+</svg>
+</g><text x="1251.33" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">16px</text><text x="1095.3333333333335" y="636" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="26" font-weight="700" fill="#161616">C · 回笔 Return Stroke</text><text x="1095.3333333333335" y="670" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#555">n 的右肩回旋收笔，停在句点上。</text></svg>

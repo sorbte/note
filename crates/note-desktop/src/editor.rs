@@ -130,8 +130,24 @@ impl DocumentBuffer {
                 self.newline = detected;
             }
             self.doc = Document::parse(&self.source_text, self.newline);
+        } else if mode == EditorMode::Wysiwyg && self.mode == EditorMode::Preview {
+            // Preview is rendered from the parsed blocks; entering the live
+            // editor needs the current raw Markdown as its editable source.
+            self.source_text = self.doc.serialize();
         }
         self.mode = mode;
+    }
+
+    /// Update the Markdown source from the live rich editor. The block model
+    /// is reparsed immediately so `body()`, dirty checks, autosave, source
+    /// mode, preview and conflict/lease baselines all stay in sync with the
+    /// text the user is seeing.
+    pub fn set_live_markdown(&mut self, source: String) {
+        if self.mode != EditorMode::Wysiwyg {
+            return;
+        }
+        self.source_text = source;
+        self.doc = Document::parse(&self.source_text, self.newline);
     }
 
     /// Mark the current body as saved and reset block baselines from it.

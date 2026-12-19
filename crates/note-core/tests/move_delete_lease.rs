@@ -1090,3 +1090,20 @@ fn human_write_uses_fail_closed_revocation_marker_when_lease_file_is_locked() {
     assert_eq!(old.code, ErrorCode::LeaseLost);
     note.lease_release(&id, &next.token).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn lease_status_reports_non_directory_leases_path_instead_of_no_lease() {
+    let env = test_env("UTC");
+    let note = &env.note;
+    let created = note
+        .create(
+            basic_create_input("Broken lease directory", "body"),
+            Actor::Ai,
+        )
+        .unwrap();
+    let id = created.note.id;
+    fs::write(env.vault.join(".note").join("leases"), b"not a directory").unwrap();
+    let error = note.lease_status(&id).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Internal);
+}

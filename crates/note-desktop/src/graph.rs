@@ -12,13 +12,15 @@ use note_core::links::{LinkGraph, LinkKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GraphLayout {
+    /// Persisted key `"circle"` is kept for settings compatibility; the 3D
+    /// star view renders this as a free, hub-less force-directed chain cloud.
     #[default]
     Circle,
     Grid,
 }
 
 impl GraphLayout {
-    /// Parse `UiSettings.graph_layout` ("circle" default, or "grid").
+    /// Parse `UiSettings.graph_layout` (`"circle"` historical default, or `"grid"`).
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "grid" => Self::Grid,
@@ -35,7 +37,7 @@ impl GraphLayout {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Circle => "圆形布局",
+            Self::Circle => "自由链式",
             Self::Grid => "网格布局",
         }
     }
@@ -121,7 +123,9 @@ pub struct GraphViewData {
     pub layout: GraphLayout,
 }
 
-/// Compute normalized node positions for a layout.
+/// Compute normalized 2D node positions for the view-model only. The native
+/// 3D star view has its own free 3D layout in `ui_graph`; this fallback is
+/// retained for data inspection and older callers/tests.
 pub fn layout_positions(layout: GraphLayout, count: usize) -> Vec<(f32, f32)> {
     if count == 0 {
         return Vec::new();
@@ -378,7 +382,7 @@ mod tests {
         assert_eq!(GraphLayout::parse("grid"), GraphLayout::Grid);
         assert_eq!(GraphLayout::parse("something-else"), GraphLayout::Circle);
         assert_eq!(GraphLayout::Grid.as_str(), "grid");
-        assert_eq!(GraphLayout::Circle.label(), "圆形布局");
+        assert_eq!(GraphLayout::Circle.label(), "自由链式");
 
         for layout in [GraphLayout::Circle, GraphLayout::Grid] {
             let positions = layout_positions(layout, 12);
